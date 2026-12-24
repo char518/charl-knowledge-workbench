@@ -2,6 +2,12 @@
 
 一套前后端分离的企业知识库工作台：全量后端收敛至 **Python + FastAPI + LangGraph + Milvus**，支持 **RBAC 权限与独立员工问答门户**，并接入 **语雀 / 飞书（Wiki + Docx）/ 腾讯文档** 在线文档连接器。
 
+**解决什么问题**：企业的制度、流程、产品文档散落在多个系统，员工查找费时、回答缺少依据。本项目把「文档解析 / OCR → 结构化切分 → 混合检索（Milvus 向量 + BM25）→ 证据门控 → 带引用的问答 / 深度研究报告」做成一条可观测的完整链路，并内置知识库检索配置、问答日志、赞踩纠正回流与召回测试集，让知识库可配置、可追溯、可持续优化。
+
+**核心能力**：多格式文档与在线文档接入 · 7 种切分策略 · per-KB 检索配置 · 带引用的多轮问答与深度研究（Agentic RAG）· RBAC 与 L1–L4 密级保护 · 开放 API（Bearer）· 管理后台（看板 / 日志 / 模型配置 / 召回测试）· 本地 / OpenAI 兼容 LLM、Embedding、Reranker 可切换 · Docker Compose 一键部署。
+
+**技术栈**：FastAPI + LangGraph + SQLite / PostgreSQL + Milvus + SQLite FTS5 + Vue 3 + Vite + Docker。
+
 > 深入阅读：[工程评审与新人上手指南](docs/engineering-review-and-onboarding.md)、[产品体验与功能差距分析（对标 RAGFlow/FastGPT/MaxKB）](docs/product-gap-analysis.md)（链路原理 / 数据模型 / API 一览 / 评审与优化清单 / 七天学习路径 / 故障排查 FAQ）。
 >
 > 作者：[charl518](https://github.com/char518) · 仓库：[char518/charl-knowledge-workbench](https://github.com/char518/charl-knowledge-workbench) · 许可：[MIT](LICENSE)
