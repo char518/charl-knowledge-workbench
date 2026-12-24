@@ -1,0 +1,30 @@
+{
+  "name": "charl-knowledge-workbench",
+  "version": "3.0.0",
+  "private": true,
+  "license": "MIT",
+  "author": "char518 (https://github.com/char518)",
+  "homepage": "https://github.com/char518/charl-knowledge-workbench#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/char518/charl-knowledge-workbench.git"
+  },
+  "bugs": {
+    "url": "https://github.com/char518/charl-knowledge-workbench/issues"
+  },
+  "description": "charl 的知识工作台 · 企业知识库 RAG Agent 工作台（FastAPI + LangGraph + Milvus + Vue3，含 RBAC 与在线文档连接器）",
+  "scripts": {
+    "setup": "bash scripts/setup.sh",
+    "dev": "node scripts/dev.mjs",
+    "dev:backend": "backend/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8787 --reload --reload-dir backend",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "start:backend": "backend/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8787",
+    "build": "npm --prefix frontend run build",
+    "preview": "npm --prefix frontend run preview",
+    "seed": "cd backend && .venv/bin/python -m app.seed",
+    "refresh-demo": "cd backend && .venv/bin/python -m app.refresh_demo",
+    "seed:reset": "cd backend && .venv/bin/python -m app.seed --force",
+    "test:frontend": "node --test frontend/tests/*.test.mjs",
+  "test:backend": "cd backend && PYTHONPYCACHEPREFIX=/tmp/rag-pycache .venv/bin/python -m pytest"
+  }
+}

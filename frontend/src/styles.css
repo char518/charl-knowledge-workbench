@@ -1,0 +1,11 @@
+/* 样式入口：按原 cascade 顺序导入模块（R-41 拆分，顺序不可调） */
+@import "./styles/base.css";
+@import "./styles/layout.css";
+@import "./styles/cards.css";
+@import "./styles/forms.css";
+@import "./styles/views.css";
+@import "./styles/chat.css";
+@import "./styles/overlays.css";
+@import "./styles/responsive.css";
+@import "./styles/fixes.css";
+@import "./styles/research.css";
