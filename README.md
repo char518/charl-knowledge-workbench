@@ -1,4 +1,8 @@
+<a id="zh"></a>
+
 # charl 的知识工作台 · 企业知识库 RAG Agent 工作台（V3）
+
+**简体中文** | [English](#english)
 
 一套前后端分离的企业知识库工作台：全量后端收敛至 **Python + FastAPI + LangGraph + Milvus**，支持 **RBAC 权限与独立员工问答门户**，并接入 **语雀 / 飞书（Wiki + Docx）/ 腾讯文档** 在线文档连接器。
 
@@ -196,7 +200,7 @@ RERANKER_MODEL=BAAI/bge-reranker-v2-m3
 
 ## 7. 测试与验证
 
-- 后端：`npm run test:backend`（68 用例，含评审修复回归 / 交付能力 / 规模化 / 解析器 fixture / 黄金集评测门禁）
+- 后端：`npm run test:backend`（144 用例，含评审修复回归 / 交付能力 / 规模化 / 解析器 fixture / 黄金集评测门禁）
 - 前端：`npm run test:frontend`（node:test，渲染与转义安全）
 - CI：`.github/workflows/ci.yml`（pytest + build + 前端测试）
 - 运维：`scripts/backup.py <dir>` 备份 / `scripts/restore.py <dir> --force` 恢复（先停服务）
@@ -204,8 +208,8 @@ RERANKER_MODEL=BAAI/bge-reranker-v2-m3
 - 交付：见 [工程评审与新人上手指南 §13 交付清单](docs/engineering-review-and-onboarding.md)
 
 ```bash
-npm run test:backend    # pytest 68 用例：RBAC/限流/锁定、OAuth state、密级历史 scrub、RAG/FTS5、解析器、黄金集评测
-npm run test:frontend   # node:test 6 用例：转义/渲染/表格/链接安全
+npm run test:backend    # pytest 144 用例：RBAC/限流/锁定、OAuth state、密级历史 scrub、RAG/FTS5、解析器、黄金集评测
+npm run test:frontend   # node:test 14 用例：转义/渲染/表格/链接安全
 npm run build           # 前端生产构建（路由级分包）
 ```
 
@@ -277,3 +281,288 @@ ragagent/
 ## 11. 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源，© 2026 [charl518](https://github.com/char518)。
+
+---
+
+<a id="english"></a>
+
+# charl's Knowledge Workbench · Enterprise Knowledge Base RAG Agent Platform (V3)
+
+[简体中文](#zh) | **English**
+
+A decoupled front-end / back-end enterprise knowledge base workbench: the whole backend is consolidated on **Python + FastAPI + LangGraph + Milvus**, with **role-based access control (RBAC)** and a dedicated employee Q&A portal, plus online document connectors for **Yuque / Feishu (Wiki + Docx) / Tencent Docs**.
+
+**What it solves**: enterprise policies, processes and product documents are scattered across many systems — hard to find, and answers often lack evidence. This project turns "document parsing / OCR → structured chunking → hybrid retrieval (Milvus vectors + BM25) → evidence gating → cited answers / deep-research reports" into one observable pipeline, and ships per-KB retrieval configuration, query logs, thumbs-down correction feedback and a recall test set — so the knowledge base is configurable, traceable and continuously improvable.
+
+**Highlights**: multi-format & online document ingestion · 7 chunking strategies · per-KB retrieval config · cited multi-turn Q&A and deep research (Agentic RAG) · RBAC and L1–L4 classification protection · Open API (Bearer) · admin console (dashboard / logs / model config / recall tests) · pluggable local / OpenAI-compatible LLM, Embedding and Reranker · one-command Docker Compose deployment.
+
+**Tech stack**: FastAPI + LangGraph + SQLite / PostgreSQL + Milvus + SQLite FTS5 + Vue 3 + Vite + Docker.
+
+> Further reading: [Engineering review & onboarding guide](docs/engineering-review-and-onboarding.md), [Product experience & feature gap analysis (vs RAGFlow / FastGPT / MaxKB)](docs/product-gap-analysis.md) — pipeline principles / data model / API overview / review & optimization checklist / 7-day learning path / troubleshooting FAQ *(docs are written in Chinese)*.
+>
+> Author: [charl518](https://github.com/char518) · Repo: [char518/charl-knowledge-workbench](https://github.com/char518/charl-knowledge-workbench) · License: [MIT](LICENSE)
+
+![Login page](docs/screenshots/login.png)
+
+## 1. Core Features
+
+- **Quiet Indigo design system**: indigo primary color + hairline borders + layered micro-shadows + pill badges + unified micro-interactions (hover lift / press / focus ring / skeleton shimmer); **⌘K command palette** for global navigation and quick actions
+- **Two separate portals**
+  - `/chat`: employee Q&A portal (no admin sidebar, KB switcher, cited sources, original-document preview / jump, thumbs up/down feedback, session rename / delete)
+  - `/admin/*`: admin console (dashboard, knowledge bases, data sources, upload, documents, chunks, retrieval lab, query logs, members, model config)
+- **Minimal RBAC**
+  - `admin` / `member` roles, PBKDF2 password hashing, HMAC token + HttpOnly cookie
+  - KB visibility (`public` / `restricted`) + per-member grants
+  - Sessions are strictly private (even admins can only access their own sessions)
+  - Data classification L1–L4: L3/L4 chunks, or KBs with external LLM disabled, block sending raw text to public LLMs
+- **Production readiness**
+  - Readiness check `/api/admin/readiness` + dashboard health strip (fail / warn / ok + fix hints)
+  - Streaming upload to disk + duplicate detection by content hash; document rename / cross-KB move; legacy `.xls` / `.doc` parsing fallbacks
+  - Server-side pagination and search for documents and sessions; shared SQLite rate-limit counters + scheduler leader election (safe for multi-worker single node)
+  - Read-only load-test script `scripts/loadtest.py` + capacity guide (docs §14)
+  - Query log CSV export, retention auto-purge, backup / restore scripts, Prometheus `/api/metrics`
+- **Document ingestion**
+  - Local upload (multipart async job + SSE progress): PDF, DOCX, XLSX, PPTX, Markdown, TXT, CSV, HTML, images
+  - Online documents: Yuque OpenAPI, Feishu Wiki + Docx Blocks + Sheets / Bitable, Tencent Docs OAuth2 / URL import
+  - Incremental sync: `SHA-256 + version/updated_at` comparison — zero recompute when unchanged; scheduled sync via `interval:seconds` or 5-field cron
+- **Model configuration center**
+  - `/admin/model-config`: configure LLM / Embedding / Reranker in one place — enable mode, base URL, model, API key, temperature, timeout, context budget, sensitive-data policy, connection test
+  - Takes effect immediately, no restart; config is persisted Fernet-encrypted in `app_meta.model_config_enc`, APIs only return masked keys
+  - Changing the Embedding config triggers background re-embedding of all chunks and a Milvus index rebuild, with live progress on the page
+  - The employee portal header shows a live `LLM mode` / `Local retrieval mode` badge
+- **RAG core**
+  - Layered model: Document → Section → Chunk → Vector
+  - **7 chunking strategies**: auto / by headings / semantic grouping / fixed window / table-first / **QA pairs** (extracted from Q/A markers or question–answer tables, atomic protection, embedded by question — cf. FastGPT) / **parent–child chunks** (~1200-char parent keeps context, ~320-char children are retrieved, a hit returns the parent — cf. Dify)
+  - **per-KB retrieval config**: each KB can set retrieval mode / TopK / score threshold / RRF-K / rerank switch (KB edit page); applies automatically to single-KB chat and deep research; explicit request params take precedence; the retrieval lab supports "follow KB config" verification
+  - **Tuning loop**: `/admin/recall-tests` recall test set (expected docs / keywords → hit-rate report + history replay, follows KB retrieval config); employee 👎 → admin corrects the answer → one click to save it into the KB as QA knowledge
+  - **Tag / metadata filtering**: document tags (≤20) and metadata, AND-filter pushed down into retrieval; `tags` supported by chat / research / retrieval lab
+  - **Q&A experience**: hit-term highlighting in sources, 3 clickable follow-up suggestions after each answer, KB-level fallback message, QA direct reply (high-confidence QA pairs bypass the LLM and return the canonical answer)
+  - **Operational visibility**: log page "login audit" (login / lockout / password-change trail) and "usage stats" (per-day / per-user question volume, refusal rate, tokens, cost estimate)
+  - **Visual chunk editing**: the "boundary view" on the chunk page shows chunk boundaries in original order, supporting split at sentence end / merge neighbours / move boundaries both ways, with instant index rebuild; QA / parent / table chunks are protected from splitting or merging
+  - **Open API**: `/admin/api-keys` manages API keys (hashed storage, one-time plaintext, scope / KB grants, rate limit, expiry, rotation); `/api/v1/retrieval|chat|kbs|documents` for OA / ticket systems via Bearer; OpenAPI docs at `/docs`
+  - Hybrid retrieval: Milvus COSINE vectors + SQLite **FTS5 (jieba tokenizer) BM25** + RRF fusion; query terms are filtered of single-character function words and short numbers, candidates are expanded, and weighted keyword coverage picks evidence while dropping chunks that only match generic words
+  - Optional Reranker: `none | openai_compatible | jina`
+  - LangGraph Agent: `understand → retrieve → prefetch → compose`; refuses to answer when evidence is insufficient
+  - **DeepResearch / Agentic RAG**: "deep research" toggle in chat — `Plan sub-questions → multi-round hybrid retrieval → Reflect and fill gaps → report-level answer`, with round / query / time-budget guardrails and classification protection against external LLM leakage; the research process (sub-question coverage / rounds / gaps) is visualized live and persisted for replay; falls back to multi-query retrieval + local extractive report when no LLM is configured (`/api/research` SSE, see engineering review doc §15)
+  - Real LLM: OpenAI-compatible `/chat/completions` streaming (OpenAI / DeepSeek / Qwen / vLLM / Ollama); falls back to local extractive answers without a key; the prompt distinguishes "not mentioned in this round's references" from "not in the knowledge base"; history is only used for coreference resolution; citations are validated and cleaned
+  - Provenance: Chunk ID, document, KB, page, section, original link, vector / BM25 / fused scores; sources are marked cited / uncited; query logs record total latency including generation and evidence-coverage confidence
+
+## 2. Architecture
+
+```text
+Frontend (Vue 3 + Vue Router)
+  /login          Login.vue
+  /chat/:id?      PortalLayout + EmployeeChat (employee Q&A portal)
+  /admin/*        AdminLayout + AppSidebar (admin console)
+        │  JSON / SSE (Bearer + HttpOnly Cookie)
+        ▼
+FastAPI Backend (backend/app)
+  auth / users / kbs / sources / jobs / documents / chunks / retrieval / chat
+  ├── LangGraph Agent (query rewrite → hybrid+FTS5 → prefetch → LLM / local)
+  ├── Ingest Pipeline (PyMuPDF / python-docx / openpyxl / python-pptx / Vision OCR / RapidOCR)
+  ├── Jobs (ingest_jobs + ThreadPool + SSE + scheduled sync)
+  └── Connectors (yuque / feishu / tencent_docs + sync_engine + Fernet-encrypted credentials)
+        │
+        ├── SQLite (main data + FTS5 + jobs / users / permissions / logs)
+        ├── Milvus (Milvus Lite or remote cluster, kb_id scalar filtering)
+        └── LLM / Embedding (OpenAI-compatible APIs, automatic fallback without keys)
+```
+
+## 3. Quick Start
+
+Requirements: Node.js 22+, Python 3.12 (or 3.11). macOS provides full Vision OCR; Linux/Docker can use Tesseract / RapidOCR.
+
+```bash
+npm run setup     # create backend/.venv, install Python / frontend deps (incl. dev deps)
+npm run dev       # dev mode: FastAPI (8787) + Vite (5173, /api proxy)
+# or single-port mode (recommended for demos / delivery):
+npm run build && npm run start:backend   # only port 8787, UI + API served from the same origin
+npm run seed      # optional: inject demo documents and sample sessions (SEED=0 by default, no auto seed)
+```
+
+Open http://localhost:5173:
+
+1. Unauthenticated visits redirect to `/login`.
+2. On first start without `ADMIN_PASSWORD`, a random admin password is printed once in the backend log; you can also set `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `backend/.env` to fix the initial account.
+3. With `SEED_DEMO_USERS=1`, a demo member `staff / StaffDemo123!` is created as well.
+4. Members land on `/chat`; admins land on the console and can switch via "Admin console ↗" in the header.
+
+### Separate front-end / back-end deployment
+
+```bash
+npm run build                                       # frontend/dist
+VITE_API_BASE=https://api.example.com npm run build # point to a standalone backend
+npm run start:backend                               # uvicorn 0.0.0.0:8787
+```
+
+### Docker Compose (App + standalone Milvus)
+
+```bash
+ADMIN_PASSWORD='choose-a-strong-password' docker compose up -d --build
+# open http://localhost:8080
+```
+
+Includes: multi-stage Nginx frontend + FastAPI backend, plus a standalone Milvus service.
+
+## 4. Configure a Real LLM / Embedding / Milvus
+
+Copy `backend/.env.example` to `backend/.env`:
+
+```bash
+# LLM (OpenAI-compatible)
+LLM_ENABLED=auto
+LLM_API_KEY=sk-...
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_MODEL=gpt-4o-mini
+
+# Embedding
+EMBEDDING_PROVIDER=auto
+EMBEDDING_API_KEY=sk-...
+EMBEDDING_MODEL=text-embedding-3-small
+
+# Vector store: auto = prefer Milvus, fall back to SQLite
+VECTOR_BACKEND=auto
+MILVUS_URI=./data/milvus.db          # local Milvus Lite
+# MILVUS_URI=http://127.0.0.1:19530  # remote Milvus
+
+# Auth & classification
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=
+SEED_DEMO_USERS=0
+LLM_ALLOW_SENSITIVE_EXTERNAL=0
+CORS_ORIGINS=http://localhost:5173
+
+# Optional Reranker
+RERANKER_PROVIDER=none               # none | openai_compatible | jina
+RERANKER_MODEL=BAAI/bge-reranker-v2-m3
+```
+
+- `SEED=0` by default injects no demo data; run `npm run seed` (or `SEED=1`) for a demo dataset.
+- Without an LLM: automatically falls back to local extractive answers — a fully functional offline demo.
+- Switching the Embedding model: the signature is detected on startup, all chunk vectors are recomputed and the Milvus index is rebuilt.
+- A failing remote Embedding probe never blocks startup: the vector service is marked degraded and vector recall is skipped during retrieval.
+
+### 4.1 Model Configuration in the Admin Console (recommended)
+
+After logging in as admin, open `/admin/model-config` to adjust all three model groups online without editing `.env` or restarting:
+
+| Group | Configurable | Notes |
+| --- | --- | --- |
+| LLM | enable mode `auto / on / off`, base URL, model, API key, temperature, timeout, context budget, sensitive-data toggle | Compatible with OpenAI / DeepSeek / Qwen / Ollama / vLLM and other OpenAI-compatible APIs |
+| Embedding | provider `auto / openai / hash`, base URL, model, API key | Saving triggers background re-embedding of all chunks and a vector index rebuild |
+| Reranker | provider `none / openai_compatible / jina`, base URL, model, API key, top N | Optional second-stage reranking after hybrid retrieval |
+
+- Each group has a "Test connection" button (uses the current form values, nothing is persisted) and its own "Save ... config" button; "Save all" sits at the top of the page.
+- Unsaved changes raise an "unsaved" hint and guard against accidental navigation (confirmation before leaving); a successful test also reminds you to save.
+- When LLM mode is `auto` without an API key, the page explicitly warns that it will not be enabled and suggests "force enable"; if the connection test passes without a key it switches to "force enable" and asks you to save.
+- API keys are Fernet-encrypted in `app_meta.model_config_enc`; APIs only return a `****last4` mask; leaving the input empty keeps the existing key, ticking "clear" removes it.
+- Saved console config is loaded automatically after restarts and overrides same-named `.env` values; to go back to pure environment-variable management, clear keys in the page, or delete the `model_config_enc` record in the `app_meta` table.
+- Without an LLM (or when mode is `off`), the employee header shows "Local retrieval mode"; once enabled it shows "LLM mode" and the model name.
+
+## 5. Online Document Connectors
+
+Configure data sources in `/admin/sources`, choose a target KB, then sync manually or schedule sync.
+
+| Platform | Credentials | Notes |
+| --- | --- | --- |
+| Yuque | Token / custom base_url | Pulls the KB table of contents and documents, cleans Lake comments / callouts, supports image OCR |
+| Feishu | App ID / App Secret | Supports Wiki node trees, Docx Blocks (headings / lists / code / tables / image OCR), Sheets, Bitable |
+| Tencent Docs | Client ID/Secret + OAuth2, or session cookie | Prefers Open Platform OAuth2 + docx/xlsx export; cookie mode falls back to URL import |
+
+- Credentials are stored **Fernet-encrypted** (key derived from `APP_SECRET_KEY` via HKDF; persisted to `app_meta` when unset).
+- API and list responses only return masked credential info, never plaintext.
+- Sync jobs are written to `ingest_jobs`; live progress is available via SSE at `/api/jobs/{id}/events`.
+- A single failing document does not abort the whole sync; the reason is recorded on the data source and the job.
+
+## 6. Database & Migrations
+
+Idempotent migrations upgrade existing SQLite automatically on startup:
+
+- New tables: `users`, `knowledge_bases`, `kb_permissions`, `data_sources`, `ingest_jobs`, `message_feedback`, `chunks_fts`
+- Added columns: `documents.(kb_id/source_id/source_type/external_id/source_url/external_version/content_hash/last_synced_at)`, `sessions.(user_id/kb_ids)`, `query_logs.(user_id/kb_ids/insufficient/feedback)`
+- Legacy `kb` values are mapped to `knowledge_bases`; legacy sessions belong to the initial admin
+- SQLite now uses one connection per thread via `threading.local()` + WAL + `busy_timeout=15000`
+
+## 7. Tests & Verification
+
+- Backend: `npm run test:backend` (144 tests: review-fix regressions / delivery capabilities / scale / parser fixtures / golden-set eval gate)
+- Frontend: `npm run test:frontend` (node:test, rendering and escaping safety)
+- CI: `.github/workflows/ci.yml` (pytest + build + frontend tests)
+- Ops: `scripts/backup.py <dir>` backup / `scripts/restore.py <dir> --force` restore (stop the service first)
+- Ops: `scripts/backfill_hashes.py` backfill document hashes; `python -m app.purge_logs --days N` purge logs; `python -m app.rebuild_fts` rebuild the full-text index
+- Delivery: see [Engineering review & onboarding guide §13 delivery checklist](docs/engineering-review-and-onboarding.md)
+
+```bash
+npm run test:backend    # pytest 144 cases: RBAC / rate limit / lockout, OAuth state, classification history scrub, RAG/FTS5, parsers, golden-set eval
+npm run test:frontend   # node:test 14 cases: escaping / rendering / tables / link safety
+npm run build           # production frontend build (route-level code splitting)
+```
+
+End-to-end manual verification has also been performed: Yuque mock connector incremental sync, Milvus edit / enable-disable / reindex sync, scanned PDF/PNG OCR, DOCX/XLSX/PPTX table parsing, multi-turn memory, SSE stop-generation and interruption persistence, employee portal and admin console, model config save / rebuild / restart recovery.
+
+## 8. Directory Structure
+
+```text
+ragagent/
+├── backend/
+│   ├── requirements.txt      # runtime dependencies
+│   ├── requirements-dev.txt  # test dependencies (pytest / respx)
+│   ├── .env.example
+│   ├── app/
+│   │   ├── main.py          # FastAPI entry / error sanitizing / lifespan
+│   │   ├── auth.py          # PBKDF2 / HMAC token / RBAC dependencies
+│   │   ├── config.py        # environment variables
+│   │   ├── db.py            # SQLite thread-local connections / migrations / FTS5
+│   │   ├── ingest.py        # parsing / OCR / chunking / vectors / job progress
+│   │   ├── embeddings.py    # OpenAI-compatible Embedding + batch retry + fallback
+│   │   ├── vector_store.py  # Milvus (kb_id filter) / SQLite vectors
+│   │   ├── retrieval.py     # FTS5 BM25 + vectors + RRF + optional Reranker
+│   │   ├── llm.py           # OpenAI-compatible streaming LLM (reasoning output is not treated as answer)
+│   │   ├── agent.py         # LangGraph orchestration / evidence gating / classification guard / refusal
+│   │   ├── jobs.py          # async job queue / SSE progress / scheduler
+│   │   ├── services.py      # stats / sessions / shared services
+│   │   ├── routers/         # auth / users / kbs / sources / jobs / documents / chunks / chat / misc
+│   │   └── connectors/      # base / crypto / url_parser / yuque / feishu / tencent_docs / sync_engine
+│   ├── tests/
+│   ├── tools/               # Vision OCR / sample generator
+│   └── data/                # SQLite, Milvus Lite, uploaded source files
+├── frontend/                # Vue 3 + Vue Router 4 + Vite
+│   ├── src/router.js
+│   ├── src/layouts/         # PortalLayout / AdminLayout
+│   ├── src/views/           # Login / EmployeeChat / admin views / admin/*
+│   └── src/lib/             # api / auth / nav / format
+├── docker/                  # nginx.conf / entrypoint.sh
+├── Dockerfile
+├── docker-compose.yml
+└── docs/screenshots/
+```
+
+## 9. Known Limitations
+
+- Yuque / Feishu / Tencent Docs connectors are implemented against the open-platform APIs and covered by mock tests; a real deployment needs apps and authorization configured on each platform.
+- Tencent Docs APIs differ across enterprise open-platform versions; the connector adapts via `config.export_url_template`.
+- The local hash Embedding is a demo fallback only; production should configure a real Embedding model and Reranker.
+- Milvus Lite is suitable for single-node development; production should use a standalone Milvus cluster (see docker-compose).
+- Document preview renders parsed text for DOCX / XLSX / PPTX; PDFs and images are embedded directly.
+
+## 10. Screenshots
+
+| Employee Q&A portal `/chat` | Admin dashboard `/admin/dashboard` |
+| --- | --- |
+| ![](docs/screenshots/portal.png) | ![](docs/screenshots/dashboard.png) |
+
+| Knowledge bases & classification | Data source connectors |
+| --- | --- |
+| ![](docs/screenshots/knowledge-bases.png) | ![](docs/screenshots/sources.png) |
+
+| Query logs & feedback | Upload ingestion (async jobs) |
+| --- | --- |
+| ![](docs/screenshots/logs.png) | ![](docs/screenshots/upload.png) |
+
+| Document management | Retrieval lab |
+| --- | --- |
+| ![](docs/screenshots/documents.png) | ![](docs/screenshots/retrieval.png) |
+
+## 11. License
+
+This project is open-sourced under the [MIT License](LICENSE), © 2026 [charl518](https://github.com/char518).
