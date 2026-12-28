@@ -1,4 +1,4 @@
-/* 样式入口：按原 cascade 顺序导入模块（R-41 拆分，顺序不可调） */
+/* 样式入口：按原 cascade 顺序导入模块，末层叠加 Deep Carbon × Micro Glow 双主题系统 */
 @import "./styles/base.css";
 @import "./styles/layout.css";
 @import "./styles/cards.css";
@@ -9,3 +9,4 @@
 @import "./styles/responsive.css";
 @import "./styles/fixes.css";
 @import "./styles/research.css";
+@import "./styles/carbon.css";

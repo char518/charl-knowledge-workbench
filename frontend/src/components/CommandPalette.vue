@@ -3,12 +3,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from './Icon.vue'
 import { auth } from '../lib/auth.js'
+import { themeState, toggleThemeMode } from '../lib/theme.js'
 
 const router = useRouter()
 const open = ref(false)
 const query = ref('')
 const activeIdx = ref(0)
 const inputEl = ref(null)
+const listEl = ref(null)
 
 const PAGES = [
   { label: '总览看板', icon: 'home', path: '/admin/dashboard', kw: 'dashboard overview 看板 总览', admin: true },
@@ -27,35 +29,58 @@ const PAGES = [
   { label: '品牌与外观', icon: 'sparkles', path: '/admin/branding', kw: 'brand theme 品牌 白标 主题色 外观', admin: true },
   { label: '员工问答门户', icon: 'chat', path: '/chat', kw: 'chat 问答 对话 助手' }
 ]
-const ACTIONS = [
+
+const ACTIONS = computed(() => [
+  { label: themeState.mode === 'dark' ? '切换为浅色主题' : '切换为暗夜主题', icon: themeState.mode === 'dark' ? 'sun' : 'moon', action: 'theme', kw: 'theme dark light 主题 暗黑 浅色 切换' },
   { label: '新建对话', icon: 'plus', path: '/chat', kw: 'new chat 新建 对话' },
   { label: '上传文档', icon: 'upload', path: '/admin/upload', kw: 'upload 上传 文档', admin: true },
   { label: '运行召回测试', icon: 'target', path: '/admin/recall-tests', kw: 'run recall 运行 测试', admin: true },
   { label: '查看用量统计', icon: 'activity', path: '/admin/logs', kw: 'usage 用量 成本 token', admin: true }
-]
+])
 
 const groups = computed(() => {
   const isAdmin = auth.user?.role === 'admin'
   const q = query.value.trim().toLowerCase()
   const match = it => (!it.admin || isAdmin) && (!q || it.label.toLowerCase().includes(q) || it.kw.toLowerCase().includes(q))
   const out = []
+  const actions = ACTIONS.value.filter(match)
   const pages = PAGES.filter(match)
-  const actions = ACTIONS.filter(match)
-  if (pages.length) out.push({ name: '页面导航', items: pages })
   if (actions.length) out.push({ name: '快捷操作', items: actions })
+  if (pages.length) out.push({ name: '页面导航', items: pages })
   return out
 })
 const flat = computed(() => groups.value.flatMap(g => g.items))
 
-function show() { open.value = true; query.value = ''; activeIdx.value = 0; nextTick(() => inputEl.value?.focus()) }
+function show() {
+  if (!auth.user) return
+  open.value = true
+  query.value = ''
+  activeIdx.value = 0
+  nextTick(() => inputEl.value?.focus())
+}
 function hide() { open.value = false }
-function run(item) { hide(); router.push(item.path) }
+function run(item) {
+  hide()
+  if (item.action === 'theme') { toggleThemeMode(); return }
+  if (item.path) router.push(item.path)
+}
+function scrollActive() {
+  nextTick(() => {
+    const el = listEl.value?.querySelector('.cmdk-item.active')
+    el?.scrollIntoView({ block: 'nearest' })
+  })
+}
 function onKey(e) {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); open.value ? hide() : show(); return }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    if (!auth.user) return
+    e.preventDefault()
+    open.value ? hide() : show()
+    return
+  }
   if (!open.value) return
   if (e.key === 'Escape') { hide(); return }
-  if (e.key === 'ArrowDown') { e.preventDefault(); activeIdx.value = Math.min(flat.value.length - 1, activeIdx.value + 1) }
-  if (e.key === 'ArrowUp') { e.preventDefault(); activeIdx.value = Math.max(0, activeIdx.value - 1) }
+  if (e.key === 'ArrowDown') { e.preventDefault(); activeIdx.value = Math.min(flat.value.length - 1, activeIdx.value + 1); scrollActive() }
+  if (e.key === 'ArrowUp') { e.preventDefault(); activeIdx.value = Math.max(0, activeIdx.value - 1); scrollActive() }
   if (e.key === 'Enter' && flat.value[activeIdx.value]) { e.preventDefault(); run(flat.value[activeIdx.value]) }
 }
 function onOpenEvent() { show() }
@@ -70,10 +95,10 @@ watch(query, () => { activeIdx.value = 0 })
       <div class="cmdk" role="dialog" aria-label="快速导航">
         <div class="cmdk-input">
           <Icon name="search" :size="16" />
-          <input ref="inputEl" v-model="query" placeholder="搜索页面或操作…" />
+          <input ref="inputEl" v-model="query" placeholder="搜索页面、命令或切换主题…" />
           <kbd>ESC</kbd>
         </div>
-        <div class="cmdk-list">
+        <div ref="listEl" class="cmdk-list">
           <template v-for="g in groups" :key="g.name">
             <div class="cmdk-group">{{ g.name }}</div>
             <button v-for="it in g.items" :key="it.label" class="cmdk-item"
@@ -81,7 +106,7 @@ watch(query, () => { activeIdx.value = 0 })
                     @click="run(it)" @mouseenter="activeIdx = flat.indexOf(it)">
               <span class="ci-ico"><Icon :name="it.icon" :size="14" /></span>
               {{ it.label }}
-              <span class="ci-hint">{{ it.path }}</span>
+              <span class="ci-hint">{{ it.path || '立即执行' }}</span>
             </button>
           </template>
           <div v-if="!flat.length" class="cmdk-empty">没有匹配「{{ query }}」的页面或操作</div>

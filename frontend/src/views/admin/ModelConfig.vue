@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import Icon from '../../components/Icon.vue'
 import PageHeader from '../../components/PageHeader.vue'
+import Modal from '../../components/Modal.vue'
 import { api } from '../../lib/api.js'
 import { fmtTime } from '../../lib/format.js'
 import { toast, refreshStats } from '../../store.js'
@@ -276,9 +277,21 @@ function handleBeforeUnload(e) {
   e.returnValue = ''
 }
 
+const leaveModal = ref(false)
+let leaveResolve = null
+
+function confirmLeave(ok) {
+  leaveModal.value = false
+  if (leaveResolve) {
+    leaveResolve(ok)
+    leaveResolve = null
+  }
+}
+
 onBeforeRouteLeave(() => {
   if (saving.value || !anyDirty.value) return true
-  return window.confirm('模型配置有未保存的修改，确定要离开吗？')
+  leaveModal.value = true
+  return new Promise(resolve => { leaveResolve = resolve })
 })
 
 onMounted(() => {
@@ -600,6 +613,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </section>
+
+    <Modal v-if="leaveModal" title="有未保存的模型配置" width="440px" @close="confirmLeave(false)">
+      <p style="margin:0;color:var(--muted);line-height:1.6">当前页面的模型配置存在未保存的修改，离开后这些改动将会丢失。确定要离开吗？</p>
+      <template #footer>
+        <button class="btn" @click="confirmLeave(false)">留在本页</button>
+        <button class="btn danger" @click="confirmLeave(true)">放弃修改并离开</button>
+      </template>
+    </Modal>
   </div>
 </template>
 
@@ -608,31 +629,31 @@ onBeforeUnmount(() => {
 .mc-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .mc-grid .field { margin-bottom: 0; }
 .mc-head-badges { display: flex; align-items: center; gap: 6px; flex: none; }
-.mc-unsaved-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-radius: 14px; background: #fff9ec; border: 1px solid #ffe0a3; }
-.mc-unsaved-text { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: #8a5a00; }
+.mc-unsaved-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-radius: 12px; background: var(--amber-soft); border: 1px solid var(--amber-border); }
+.mc-unsaved-text { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--amber-ink); }
 .mc-unsaved-actions { display: flex; align-items: center; gap: 8px; }
 .mc-status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.mc-status-item { background: #f8faff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; min-width: 0; }
+.mc-status-item { background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
 .mc-status-label { font-size: 10.5px; letter-spacing: .8px; text-transform: uppercase; color: var(--muted-2); font-weight: 700; }
-.mc-status-value { margin-top: 6px; font-size: 13px; font-weight: 650; word-break: break-all; }
+.mc-status-value { margin-top: 6px; font-size: 13px; font-weight: 650; color: var(--ink); word-break: break-all; }
 .mc-status-sub { margin-top: 4px; font-size: 11px; color: var(--muted-2); line-height: 1.55; }
-.mc-warn-text { color: #b45309; }
+.mc-warn-text { color: var(--amber-ink); }
 .mc-saved-at { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 11px; color: var(--muted-2); }
-.mc-rebuild { padding: 16px 20px; border: 1px solid #d6e2ff; background: #f7faff; }
-.mc-rebuild.err { border-color: #fbd5d5; background: #fff8f8; }
+.mc-rebuild { padding: 16px 20px; border: 1px solid var(--blue-border); background: var(--blue-soft); }
+.mc-rebuild.err { border-color: var(--red-border); background: var(--red-soft); }
 .mc-rebuild-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.mc-rebuild-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; }
-.mc-progress { height: 6px; border-radius: 99px; background: #e4ecfb; overflow: hidden; margin: 12px 0 8px; }
+.mc-rebuild-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; color: var(--ink); }
+.mc-progress { height: 6px; border-radius: 99px; background: var(--surface-3); overflow: hidden; margin: 12px 0 8px; }
 .mc-progress i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--blue-2), var(--blue)); transition: width .35s; }
-.mc-note { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; background: #fff9ec; border: 1px solid #ffe6b3; font-size: 11.5px; color: #8a5a00; line-height: 1.6; margin-bottom: 16px; }
+.mc-note { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--amber-soft); border: 1px solid var(--amber-border); font-size: 11.5px; color: var(--amber-ink); line-height: 1.6; margin-bottom: 16px; }
 .mc-note svg { flex: none; margin-top: 2px; }
-.mc-active-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 11.5px; color: var(--muted); padding: 10px 12px; border-radius: 12px; background: #f8faff; border: 1px solid var(--line); }
+.mc-active-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 11.5px; color: var(--muted); padding: 10px 12px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); }
 .mc-card-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--line); }
 .mc-test { flex-basis: 100%; display: flex; align-items: flex-start; gap: 8px; border-radius: 10px; padding: 9px 12px; font-size: 11.5px; line-height: 1.6; word-break: break-word; }
 .mc-test svg { flex: none; margin-top: 2px; }
-.mc-test.ok { color: #0e9f6e; background: var(--green-soft); border: 1px solid #c9f0df; }
-.mc-test.err { color: #d92d20; background: var(--red-soft); border: 1px solid #fbd5d5; }
-.mc-test-unsaved { display: inline-block; margin-left: 8px; color: #b45309; font-weight: 700; }
+.mc-test.ok { color: var(--green-ink); background: var(--green-soft); border: 1px solid var(--green-border); }
+.mc-test.err { color: var(--red-ink); background: var(--red-soft); border: 1px solid var(--red-border); }
+.mc-test-unsaved { display: inline-block; margin-left: 8px; color: var(--amber-ink); font-weight: 700; }
 
 @media (max-width: 820px) {
   .mc-grid, .mc-grid.three, .mc-status-grid { grid-template-columns: 1fr; }

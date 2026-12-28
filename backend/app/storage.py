@@ -5,6 +5,7 @@ Key 规范：
 - LocalStorage 读取时自动兼容历史扁平路径 `{UPLOAD_DIR}/{filename}`。
 """
 import logging
+import shutil
 from pathlib import Path
 from typing import Optional
 
@@ -37,6 +38,21 @@ class LocalStorage:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return key
+
+    def save_path(self, key: str, src_path: Path, content_type: str = "") -> str:
+        path = self._resolve(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src_path), str(path))
+        return key
+
+    def local_path(self, key: str) -> Optional[Path]:
+        path = self._resolve(key)
+        if path.exists():
+            return path
+        legacy = self.root / Path(key).name
+        if legacy.exists():
+            return legacy
+        return None
 
     def read_bytes(self, key: str) -> bytes:
         path = self._resolve(key)
@@ -98,6 +114,15 @@ class S3Storage:
         extra = {"ContentType": content_type} if content_type else {}
         self._s3().put_object(Bucket=self.bucket, Key=key, Body=data, **extra)
         return key
+
+    def save_path(self, key: str, src_path: Path, content_type: str = "") -> str:
+        extra = {"ExtraArgs": {"ContentType": content_type}} if content_type else {}
+        self._s3().upload_file(str(src_path), self.bucket, key, **extra)
+        Path(src_path).unlink(missing_ok=True)
+        return key
+
+    def local_path(self, key: str) -> Optional[Path]:
+        return None
 
     def read_bytes(self, key: str) -> bytes:
         resp = self._s3().get_object(Bucket=self.bucket, Key=key)

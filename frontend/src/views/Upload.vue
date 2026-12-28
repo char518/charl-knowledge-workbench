@@ -14,16 +14,21 @@ const kbs = ref([])
 const kbId = ref('')
 const strategy = ref('auto')
 const drag = ref(false)
-const file = ref(null)
+const files = ref([])
 const fileInput = ref(null)
 const textTitle = ref('')
 const textContent = ref('')
 const url = ref('')
 const uploading = ref(false)
 const result = ref(null)
+const batchSummary = ref([])
 const dupNotice = ref([])
 const recent = ref([])
 const job = ref(null)
+const STRATEGY_LABEL = {
+  auto: '自动判断', structure: '按章节结构', semantic: '语义聚合',
+  sliding: '固定窗口', table: '表格优先', qa: 'QA 问答对', parent_child: '父子分段'
+}
 const steps = ref([
   { key: 'save', title: '保存源文件', desc: '落盘原始文件并登记文档主数据', status: 'idle', ms: 0 },
   { key: 'parse', title: '解析与 OCR 路由', desc: '按类型、文本密度、表格与图片数选择解析链路', status: 'idle', ms: 0 },
@@ -40,7 +45,7 @@ const strategies = [
 ]
 const canUpload = computed(() => {
   if (!kbId.value) return false
-  if (tab.value === 'file') return !!file.value
+  if (tab.value === 'file') return files.value.length > 0
   if (tab.value === 'text') return textContent.value.trim().length >= 10
   return !!url.value.trim()
 })
@@ -57,15 +62,28 @@ async function loadRecent() {
   try { recent.value = (await api.documents()).documents.slice(0, 4) } catch {}
 }
 function openFilePicker() { fileInput.value?.click() }
-function onPick(e) { const f = e.target.files?.[0]; if (f) setFile(f); e.target.value = '' }
-function onDrop(e) { drag.value = false; const f = e.dataTransfer.files?.[0]; if (f) setFile(f) }
+function onPick(e) { const list = Array.from(e.target.files || []); if (list.length) addFiles(list); e.target.value = '' }
+function onDrop(e) { drag.value = false; const list = Array.from(e.dataTransfer.files || []); if (list.length) addFiles(list) }
 const allowedExts = ['pdf', 'docx', 'doc', 'md', 'markdown', 'txt', 'csv', 'tsv', 'html', 'htm', 'png', 'jpg', 'jpeg', 'webp', 'tiff', 'bmp', 'xlsx', 'xls', 'pptx']
-function setFile(f) {
-  const ext = f.name.split('.').pop().toLowerCase()
-  if (!allowedExts.includes(ext)) return toast(`暂不支持 .${ext} 文件`, 'error')
-  if (f.size > 30 * 1024 * 1024) return toast('文件超过 30MB 限制', 'error')
-  file.value = f
+function addFiles(list) {
+  const next = [...files.value]
+  let skipped = 0
+  for (const f of list) {
+    const ext = f.name.split('.').pop().toLowerCase()
+    if (!allowedExts.includes(ext)) { toast(`暂不支持 .${ext} 文件（${f.name}）`, 'error'); continue }
+    if (f.size > 30 * 1024 * 1024) { toast(`${f.name} 超过 30MB 限制`, 'error'); continue }
+    if (next.length >= 10) { skipped++; continue }
+    if (!next.some(x => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified)) {
+      next.push(f)
+    }
+  }
+  if (skipped) toast(`单次最多上传 10 个文件，已忽略其余 ${skipped} 个`, 'info')
+  files.value = next
   result.value = null
+  batchSummary.value = []
+}
+function removeFile(idx) {
+  files.value = files.value.filter((_, i) => i !== idx)
 }
 function resetSteps() { steps.value.forEach(s => { s.status = 'idle'; s.ms = 0 }) }
 function applyJob(j) {
@@ -102,24 +120,43 @@ async function waitJob(jid) {
 }
 async function startFileUpload() {
   if (!canUpload.value || uploading.value) return
-  uploading.value = true; result.value = null; dupNotice.value = []; resetSteps()
+  uploading.value = true; result.value = null; batchSummary.value = []; dupNotice.value = []; resetSteps()
   try {
-    const res = await api.uploadFiles([file.value], kbId.value, strategy.value)
+    const res = await api.uploadFiles(files.value, kbId.value, strategy.value)
     if (res.duplicates?.length) {
       dupNotice.value = res.duplicates
-      toast('检测到内容完全相同的已入库文档，已跳过重复入库', 'info')
+      toast(`已跳过 ${res.duplicates.length} 个重复文件`, 'info')
     }
-    const jid = res.jobIds?.[0]
-    if (!jid) {
+    const jids = res.jobIds || []
+    if (!jids.length) {
       if (res.duplicates?.length) { await loadRecent(); return }
       throw new Error('未创建上传任务')
     }
-    const final = await waitJob(jid)
-    if (final.status === 'failed' || final.status === 'interrupted') throw new Error(final.error || '解析入库失败')
-    const det = await api.document(final.doc_id)
-    result.value = det.document
-    toast(`已入库《${det.document.name}》，生成 ${det.document.chunk_count} 个 Chunk`, 'success', '入库完成')
-    file.value = null
+    const outcomes = []
+    let lastDoc = null
+    for (let i = 0; i < jids.length; i++) {
+      resetSteps()
+      const final = await waitJob(jids[i])
+      if (final.status === 'failed' || final.status === 'interrupted') {
+        outcomes.push({ ok: false, name: final.detail || `任务 #${i + 1}`, error: final.error || '解析入库失败' })
+      } else {
+        const det = await api.document(final.doc_id)
+        lastDoc = det.document
+        outcomes.push({ ok: true, id: det.document.id, name: det.document.name, chunks: det.document.chunk_count })
+      }
+    }
+    batchSummary.value = outcomes
+    const okCount = outcomes.filter(o => o.ok).length
+    const failCount = outcomes.length - okCount
+    if (jids.length === 1 && lastDoc) {
+      result.value = lastDoc
+      toast(`已入库《${lastDoc.name}》，生成 ${lastDoc.chunk_count} 个 Chunk`, 'success', '入库完成')
+    } else if (failCount === 0) {
+      toast(`批量入库完成，共 ${okCount} 个文件`, 'success', '入库完成')
+    } else {
+      toast(`完成 ${okCount} 个，失败 ${failCount} 个`, failCount === outcomes.length ? 'error' : 'info', '批量入库结束')
+    }
+    files.value = []
     if (fileInput.value) fileInput.value.value = ''
     await Promise.all([loadRecent(), refreshStats(true)])
   } catch (e) {
@@ -167,20 +204,10 @@ function start() {
   <div class="page-enter" style="display:flex;flex-direction:column;gap:22px">
     <PageHeader eyebrow="INGESTION" title="上传入库">
       <template #actions>
+        <button class="btn" @click="router.push('/admin/documents')"><Icon name="files" :size="15" />查看文档列表</button>
         <button class="btn" @click="loadRecent"><Icon name="refresh" :size="15" />刷新数据</button>
       </template>
     </PageHeader>
-
-    <section class="upload-hero card">
-      <div>
-        <div class="eyebrow">DEDICATED INGESTION</div>
-        <h2>上传文档并解析入知识库</h2>
-        <p>后台异步任务会保存源文件、执行解析 / OCR 路由、保护式切分、写入 Embedding、Milvus 向量与 FTS5 全文索引，并实时回报进度。</p>
-      </div>
-      <div class="upload-hero-actions">
-        <button class="btn" @click="router.push('/admin/documents')"><Icon name="files" :size="15" />查看文档列表</button>
-      </div>
-    </section>
 
     <section class="upload-grid">
       <div class="upload-card card">
@@ -201,7 +228,7 @@ function start() {
             <select v-model="kbId" class="select">
               <option v-for="k in kbs" :key="k.id" :value="k.id">{{ k.name }}（{{ k.doc_count }} 篇）</option>
             </select>
-            <div class="form-hint" v-if="selectedKb">{{ selectedKb.default_strategy }} · {{ selectedKb.classification }} 密级</div>
+            <div class="form-hint" v-if="selectedKb">默认切分：{{ STRATEGY_LABEL[selectedKb.default_strategy] || selectedKb.default_strategy }} · {{ selectedKb.classification }} 密级</div>
           </div>
           <div class="field">
             <label>切分策略</label>
@@ -217,15 +244,17 @@ function start() {
                  @dragover.prevent="drag = true" @dragleave.prevent="drag = false" @drop.prevent="onDrop">
               <div class="dz-ico"><Icon name="upload" :size="24" /></div>
               <div class="dz-title">拖拽文件到这里，或 <span style="color:var(--blue)">点击选择文件</span></div>
-              <div class="dz-sub">PDF / DOCX / Markdown / TXT / CSV / XLSX / PPTX / HTML / 图片扫描件</div>
+              <div class="dz-sub">支持单次最多 10 个文件（单个 ≤ 30MB）· PDF / DOCX / Markdown / TXT / CSV / XLSX / PPTX / HTML / 图片</div>
               <div class="dz-types"><span class="type-pill">PDF</span><span class="type-pill">DOCX</span><span class="type-pill">XLSX</span><span class="type-pill">PPTX</span><span class="type-pill">MD / TXT</span><span class="type-pill">PNG / JPG</span></div>
             </div>
-            <input ref="fileInput" type="file" hidden accept=".pdf,.docx,.doc,.md,.markdown,.txt,.csv,.tsv,.html,.xlsx,.xls,.pptx,.png,.jpg,.jpeg,.webp" @change="onPick" />
+            <input ref="fileInput" type="file" multiple hidden accept=".pdf,.docx,.doc,.md,.markdown,.txt,.csv,.tsv,.html,.xlsx,.xls,.pptx,.png,.jpg,.jpeg,.webp" @change="onPick" />
           </div>
-          <div v-if="file" class="file-chip">
-            <div class="file-ico" :class="file.name.split('.').pop().toLowerCase()">{{ fileBadge(file.name.split('.').pop()).label }}</div>
-            <div class="fc-main"><div class="fc-name">{{ file.name }}</div><div class="fc-meta">{{ fmtBytes(file.size) }} · 准备入库</div></div>
-            <button class="icon-btn" @click="file = null"><Icon name="x" :size="15" /></button>
+          <div v-if="files.length" style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+            <div v-for="(f, idx) in files" :key="`${f.name}-${f.size}-${f.lastModified}`" class="file-chip" style="margin-top:0">
+              <div class="file-ico" :class="f.name.split('.').pop().toLowerCase()">{{ fileBadge(f.name.split('.').pop()).label }}</div>
+              <div class="fc-main"><div class="fc-name">{{ f.name }}</div><div class="fc-meta">{{ fmtBytes(f.size) }} · 准备入库</div></div>
+              <button class="icon-btn" :disabled="uploading" aria-label="移除文件" @click="removeFile(idx)"><Icon name="x" :size="15" /></button>
+            </div>
           </div>
         </template>
 
@@ -241,12 +270,21 @@ function start() {
 
         <div style="display:flex;align-items:center;gap:12px;margin-top:18px">
           <button class="btn primary" :disabled="!canUpload || uploading" @click="start">
-            <span v-if="uploading" class="spin" />{{ uploading ? '正在处理…' : (tab === 'url' ? '开始导入链接' : '开始上传并解析') }}
+            <span v-if="uploading" class="spin" />{{ uploading ? '正在处理…' : (tab === 'url' ? '开始导入链接' : (tab === 'file' && files.length > 1 ? `开始上传 ${files.length} 个文件` : '开始上传并解析')) }}
           </button>
           <span class="form-hint" v-if="job && uploading">{{ job.detail || job.stage }} · {{ job.progress }}%</span>
         </div>
+        <div v-if="batchSummary.length > 1" style="margin-top:12px;display:flex;flex-direction:column;gap:6px">
+          <div v-for="(item, idx) in batchSummary" :key="idx" style="display:flex;align-items:center;gap:8px;font-size:12.5px;padding:7px 10px;border-radius:10px;background:var(--bg-2);border:1px solid var(--line)">
+            <span class="badge" :class="item.ok ? 'green' : 'red'">{{ item.ok ? '成功' : '失败' }}</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550">{{ item.name }}</span>
+            <span v-if="item.ok" style="color:var(--muted);font-size:11.5px">{{ item.chunks }} Chunks</span>
+            <span v-else style="color:var(--red);font-size:11.5px">{{ item.error }}</span>
+            <button v-if="item.ok" class="btn xs soft" @click="router.push('/admin/chunks/' + item.id)">查看</button>
+          </div>
+        </div>
 
-        <div v-if="dupNotice.length" class="form-hint" style="margin:10px 0;padding:10px 12px;background:var(--blue-soft);border:1px solid #d6e2ff;border-radius:12px">
+        <div v-if="dupNotice.length" class="form-hint" style="margin:10px 0;padding:10px 12px;background:var(--blue-soft);border:1px solid var(--blue-border);border-radius:12px">
           重复内容已跳过：<span v-for="d in dupNotice" :key="d.documentId" style="margin-right:8px">《{{ d.name }}》</span>
           <button class="btn xs soft" style="margin-left:6px" @click="router.push('/admin/chunks/' + dupNotice[0].documentId)">查看已入库版本</button>
         </div>

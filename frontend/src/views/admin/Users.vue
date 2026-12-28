@@ -33,7 +33,14 @@ function openEdit(u) {
 async function save() {
   if (editing.value.__new) {
     if (!form.value.username.trim()) return toast('请填写用户名', 'error')
-    if (form.value.password.length < 6) return toast('密码至少 6 位', 'error')
+    if (form.value.password.length < 10) return toast('密码至少 10 位', 'error')
+    if (!/[A-Za-z]/.test(form.value.password) || !/\d/.test(form.value.password)) {
+      return toast('密码需同时包含字母与数字', 'error')
+    }
+  } else if (form.value.password) {
+    if (form.value.password.length < 10 || !/[A-Za-z]/.test(form.value.password) || !/\d/.test(form.value.password)) {
+      return toast('新密码需至少 10 位，且同时包含字母与数字', 'error')
+    }
   }
   busy.value = true
   try {
@@ -114,7 +121,7 @@ async function remove() {
         <div class="field"><label>部门</label><input v-model="form.department" class="input" placeholder="例如：产品部" /></div>
       </div>
       <div class="form-row">
-        <div class="field"><label>{{ editing.__new ? '初始密码' : '重置密码（留空不修改）' }}</label><input v-model="form.password" type="password" class="input" autocomplete="new-password" placeholder="至少 6 位" /></div>
+        <div class="field"><label>{{ editing.__new ? '初始密码' : '重置密码（留空不修改）' }}</label><input v-model="form.password" type="password" class="input" autocomplete="new-password" placeholder="至少 10 位，含字母和数字" /></div>
         <div class="field" v-if="!editing.__new"><label>状态</label><select v-model="form.status" class="select"><option value="active">启用</option><option value="disabled">停用</option></select></div>
       </div>
       <template #footer>

@@ -77,7 +77,8 @@ def test_path_traversal_and_error_sanitizing(client, admin_token):
     # direct path traversal name is reduced to basename and stored safely
     doc = ingest.ingest_buffer("../../safe.md", b"# Safe\n\ncontent for safe path test", kb="default", strategy="structure")
     assert doc["name"] == "safe.md"
-    assert "/" not in doc["path"]
+    assert doc["path"] == f"tenants/tnt_default/uploads/{doc['id']}.md"
+    assert ".." not in doc["path"].split("/")
     ingest.delete_document(doc["id"])
 
     from app.main import app

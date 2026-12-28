@@ -113,6 +113,10 @@ async def lifespan(app: FastAPI):
     )
     yield
     jobs.shutdown()
+    from . import db_dialect
+    if db_dialect.is_pg():
+        from . import db_pg
+        db_pg.close_pool()
 
 
 app = FastAPI(title="charl 的知识工作台 API", version="3.0.0", lifespan=lifespan)
@@ -126,13 +130,15 @@ async def request_id_middleware(request: Request, call_next):
     request.state.request_id = rid
     raw_tid = (request.headers.get(config.TENANT_HEADER) or request.query_params.get("tenant") or "").strip()
     if raw_tid and not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", raw_tid):
-        raw_tid = ""
+        return JSONResponse(status_code=400, content={"error": "非法的租户标识"})
     tid = raw_tid or tenant.DEFAULT_TENANT_ID
+    request.state.tenant_explicit = bool(raw_tid)
     with tenant.tenant_scope(tid):
         request.state.tenant_id = tid
         response = await call_next(request)
+        final_tid = getattr(request.state, "tenant_id", tid) or tid
     response.headers["X-Request-Id"] = rid
-    response.headers["X-Tenant-Id"] = tid
+    response.headers["X-Tenant-Id"] = final_tid
     from .routers.misc import bump_metrics
     bump_metrics(response.status_code)
     return response

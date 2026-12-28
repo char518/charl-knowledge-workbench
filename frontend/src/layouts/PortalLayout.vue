@@ -1,14 +1,15 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
+import PasswordModal from '../components/PasswordModal.vue'
 import { api } from '../lib/api.js'
 import { auth, ensureAuthLoaded, logout } from '../lib/auth.js'
 import { BRAND } from '../lib/brand.js'
+import { themeState, toggleThemeMode } from '../lib/theme.js'
 import { toast } from '../store.js'
 
 const router = useRouter()
-const route = useRoute()
 
 const portal = reactive({
   knowledgeBases: [],
@@ -20,6 +21,9 @@ const portal = reactive({
 
 const selectedKb = computed(() => portal.knowledgeBases.find(k => k.id === portal.selectedKbId) || null)
 const runtime = ref(null)
+const menuOpen = ref(false)
+const menuRef = ref(null)
+const pwdOpen = ref(false)
 let healthTimer = null
 
 provide('portal', portal)
@@ -59,6 +63,11 @@ watch(() => portal.selectedKbId, v => {
 })
 
 function onWindowFocus() { loadRuntime() }
+function onDocClick(e) {
+  if (menuOpen.value && menuRef.value && !menuRef.value.contains(e.target)) {
+    menuOpen.value = false
+  }
+}
 
 onMounted(async () => {
   const user = await ensureAuthLoaded()
@@ -66,15 +75,18 @@ onMounted(async () => {
   if (!user) { router.replace('/login'); return }
   await Promise.all([loadKbs(), loadRuntime()])
   window.addEventListener('focus', onWindowFocus)
+  document.addEventListener('click', onDocClick)
   healthTimer = setInterval(loadRuntime, 30000)
 })
 
 onBeforeUnmount(() => {
   if (healthTimer) clearInterval(healthTimer)
   window.removeEventListener('focus', onWindowFocus)
+  document.removeEventListener('click', onDocClick)
 })
 
 async function doLogout() {
+  menuOpen.value = false
   await logout()
   router.replace('/login')
 }
@@ -83,17 +95,17 @@ async function doLogout() {
 <template>
   <div class="portal-shell">
     <header class="portal-topbar">
-      <div class="portal-brand" @click="router.push('/chat')">
-        <div class="brand-logo" style="width:36px;height:36px;border-radius:10px;font-size:13px">{{ BRAND.mark }}</div>
+      <button type="button" class="portal-brand" @click="router.push('/chat')">
+        <div class="brand-logo" style="width:32px;height:32px;border-radius:9px;font-size:12px">{{ BRAND.mark }}</div>
         <div>
           <div class="portal-brand-name">{{ BRAND.portalName }}</div>
           <div class="portal-brand-sub">{{ BRAND.portalSub }}</div>
         </div>
-      </div>
+      </button>
 
       <div class="portal-kb-picker">
         <span class="portal-kb-label">知识库</span>
-        <select v-model="portal.selectedKbId" class="mini-select portal-kb-select">
+        <select v-model="portal.selectedKbId" class="mini-select portal-kb-select" aria-label="选择默认知识库">
           <option value="">全部已授权知识库</option>
           <option v-for="kb in portal.knowledgeBases" :key="kb.id" :value="kb.id">
             {{ kb.name }}（{{ kb.doc_count }} 篇）
@@ -105,24 +117,49 @@ async function doLogout() {
 
       <div class="portal-user">
         <span v-if="runtime && auth.user?.role === 'admin'" class="badge portal-mode-chip" :class="runtime.llmMode === 'llm' ? 'green' : 'amber'" :title="modeTitle">
-          <Icon :name="runtime.llmMode === 'llm' ? 'sparkles' : 'database'" :size="12" />
+          <Icon :name="runtime.llmMode === 'llm' ? 'sparkles' : 'database'" :size="11" />
           {{ runtime.llmMode === 'llm' ? 'LLM 模式' : '本地检索' }}
         </span>
-        <label v-if="auth.user?.role === 'admin'" class="portal-debug" title="管理员调试视图">
-          <input v-model="portal.debug" type="checkbox" /> 调试视图
-        </label>
-        <div class="portal-user-info" v-if="auth.user">
-          <div class="portal-user-name">{{ auth.user.display_name }}</div>
-          <div class="portal-user-dept">{{ auth.user.department || auth.user.username }}</div>
-        </div>
-        <router-link v-if="auth.user?.role === 'admin'" to="/admin/dashboard" class="btn sm ghost portal-admin-link">
-          管理后台 <Icon name="external" :size="13" />
+        <button class="icon-btn" :title="themeState.mode === 'dark' ? '切换浅色主题' : '切换暗夜主题'" :aria-label="themeState.mode === 'dark' ? '切换浅色主题' : '切换暗夜主题'" @click="toggleThemeMode">
+          <Icon :name="themeState.mode === 'dark' ? 'sun' : 'moon'" :size="15" />
+        </button>
+        <router-link v-if="auth.user?.role === 'admin'" to="/admin/dashboard" class="btn sm soft portal-admin-link">
+          管理后台 <Icon name="external" :size="12" />
         </router-link>
-        <button class="icon-btn" title="退出登录" aria-label="退出登录" @click="doLogout"><Icon name="logout" :size="16" /></button>
+
+        <div ref="menuRef" class="portal-user-menu-wrap" v-if="auth.user">
+          <button type="button" class="portal-avatar-btn" @click="menuOpen = !menuOpen">
+            <span class="portal-avatar-dot">{{ (auth.user.display_name || auth.user.username).slice(0, 1) }}</span>
+            <span class="portal-user-name">{{ auth.user.display_name }}</span>
+            <Icon name="chevron-down" :size="12" style="color:var(--muted)" />
+          </button>
+          <div v-if="menuOpen" class="user-dropdown">
+            <div class="ud-head">
+              <div class="ud-name">{{ auth.user.display_name }}</div>
+              <div class="ud-sub">{{ auth.user.department || auth.user.username }} · {{ auth.user.role === 'admin' ? '管理员' : '成员' }}</div>
+            </div>
+            <label v-if="auth.user.role === 'admin'" class="ud-item" style="cursor:pointer">
+              <input v-model="portal.debug" type="checkbox" style="accent-color:var(--blue)" />
+              <span>管理员调试视图</span>
+            </label>
+            <button type="button" class="ud-item" @click="menuOpen = false; pwdOpen = true">
+              <Icon name="lock" :size="14" />修改密码
+            </button>
+            <button type="button" class="ud-item" @click="toggleThemeMode">
+              <Icon :name="themeState.mode === 'dark' ? 'sun' : 'moon'" :size="14" />
+              {{ themeState.mode === 'dark' ? '切换为浅色模式' : '切换为暗夜模式' }}
+            </button>
+            <div class="ud-sep" />
+            <button type="button" class="ud-item danger" @click="doLogout">
+              <Icon name="logout" :size="14" />退出登录
+            </button>
+          </div>
+        </div>
       </div>
     </header>
     <main class="portal-main">
       <router-view />
     </main>
+    <PasswordModal v-if="pwdOpen" @close="pwdOpen = false" />
   </div>
 </template>

@@ -13,7 +13,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import config, db
+from . import config, db, storage
 from .embeddings import get_embedding_provider
 from .errors import public_error_message
 from .text import (
@@ -1264,14 +1264,32 @@ def ingest_buffer(
         if ext not in ALLOWED_EXTS:
             raise ValueError(f"不支持的文件类型: .{ext}")
         existing = db.query_one("SELECT * FROM documents WHERE id = ?", (doc_id,))
-        stored = (existing or {}).get("path") or f"{doc_id}.{ext}"
-        file_path = (config.UPLOAD_DIR / stored).resolve()
-        if not file_path.is_relative_to(config.UPLOAD_DIR.resolve()):
+        store = storage.get_storage()
+        stored = (existing or {}).get("path") or storage.build_key(f"{doc_id}.{ext}")
+        # 防御性路径检查（拒绝 .. 或绝对路径）
+        if ".." in Path(stored).parts or stored.startswith("/"):
             raise ValueError("非法存储路径")
+        cleanup_parse_path = None
         if src_path is not None:
-            shutil.move(str(src_path), str(file_path))
+            if store.backend == "local":
+                store.save_path(stored, src_path)
+                parse_path = store.local_path(stored)
+            else:
+                # 远端对象存储：先本地保留供解析，结束时清理，避免上传后再回拉一次
+                store.save_bytes(stored, src_path.read_bytes())
+                parse_path = src_path
+                cleanup_parse_path = src_path
         else:
-            file_path.write_bytes(buffer)
+            store.save_bytes(stored, buffer)
+            local = store.local_path(stored) if hasattr(store, "local_path") else None
+            if local is not None:
+                parse_path = local
+            else:
+                tmp = tempfile.NamedTemporaryFile(delete=False, dir=str(config.DATA_DIR), suffix=f".{ext}")
+                tmp.write(buffer)
+                tmp.close()
+                parse_path = Path(tmp.name)
+                cleanup_parse_path = parse_path
 
         kb_row = None
         if kb_id:
@@ -1323,7 +1341,7 @@ def ingest_buffer(
         report("save", 10, "源文件已保存")
 
         try:
-            parsed = parse_file(file_path, ext)
+            parsed = parse_file(parse_path, ext)
             text = normalize_text(parsed.get("text") or "")
             if not text.strip():
                 raise ValueError("未能从文档中提取到文本内容")
@@ -1396,7 +1414,7 @@ def ingest_buffer(
             with db.transaction() as conn:
                 if fts_ok:
                     try:
-                        conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
+                        db.delete_doc_fts(conn, doc_id)
                     except Exception:
                         fts_ok = False
                 conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
@@ -1442,10 +1460,7 @@ def ingest_buffer(
                     )
                     if fts_ok and not is_parent:
                         try:
-                            conn.execute(
-                                "INSERT INTO chunks_fts (chunk_id, doc_id, kb_id, tokens_text) VALUES (?,?,?,?)",
-                                (cid, doc_id, kb_id, tokenize_fts(c["content"])),
-                            )
+                            db.upsert_chunk_fts(conn, cid, doc_id, kb_id, tokenize_fts(c["content"]), replace=False)
                         except Exception as fts_exc:
                             fts_ok = False
                             logger.warning("FTS insert failed for %s: %s", cid, fts_exc)
@@ -1495,6 +1510,9 @@ def ingest_buffer(
                 )
             db.log_event(doc_id, "error", "failed", public_msg, time.perf_counter() * 1000 - t0)
             raise
+        finally:
+            if cleanup_parse_path is not None:
+                cleanup_parse_path.unlink(missing_ok=True)
 
 def serialize_document(row) -> dict:
     if not row:
@@ -1544,10 +1562,7 @@ def append_qa_chunk(kb_id: str, question: str, answer: str, source_label: str = 
         )
         if db.fts_available():
             try:
-                conn.execute(
-                    "INSERT INTO chunks_fts (chunk_id, doc_id, kb_id, tokens_text) VALUES (?,?,?,?)",
-                    (cid, doc_id, kb_id, tokenize_fts(content)),
-                )
+                db.upsert_chunk_fts(conn, cid, doc_id, kb_id, tokenize_fts(content), replace=False)
             except Exception as exc:
                 logger.warning("correction FTS insert failed: %s", exc)
         conn.execute(
@@ -1584,14 +1599,15 @@ def delete_document(doc_id: str) -> bool:
         return False
     db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
     db.execute("DELETE FROM ingest_events WHERE doc_id = ?", (doc_id,))
-    try:
-        db.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
-    except Exception:
-        pass
+    if not db.db_dialect.is_pg():
+        try:
+            db.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
+        except Exception:
+            pass
 
     if doc.get("path"):
         try:
-            (config.UPLOAD_DIR / doc["path"]).unlink(missing_ok=True)
+            storage.get_storage().delete(doc["path"])
         except Exception:
             pass
     if _vector_store is not None:
@@ -1608,12 +1624,16 @@ def reindex_document(doc_id: str, strategy: str | None = None):
     doc = db.query_one("SELECT * FROM documents WHERE id = ?", (doc_id,))
     if not doc:
         raise ValueError("document not found")
-    path = config.UPLOAD_DIR / (doc.get("path") or "")
-    if not path.exists():
+    key = doc.get("path") or ""
+    if not key:
+        raise ValueError("源文件不存在，无法重建索引")
+    try:
+        raw_bytes = storage.get_storage().read_bytes(key)
+    except FileNotFoundError:
         raise ValueError("源文件不存在，无法重建索引")
     chosen = strategy if strategy in ALLOWED_STRATEGIES else (doc.get("strategy") if doc.get("strategy") in ALLOWED_STRATEGIES else "auto")
     return ingest_buffer(
-        doc["name"], path.read_bytes(), kb=doc.get("kb") or "default", strategy=chosen, source="reindex",
+        doc["name"], raw_bytes, kb=doc.get("kb") or "default", strategy=chosen, source="reindex",
         doc_id=doc_id, kb_id=doc.get("kb_id"), source_id=doc.get("source_id"), source_type=doc.get("source_type"),
         external_id=doc.get("external_id") or "", source_url=doc.get("source_url") or "",
         external_version=doc.get("external_version") or "", content_hash=doc.get("content_hash") or "",

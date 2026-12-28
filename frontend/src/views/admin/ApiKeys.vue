@@ -211,6 +211,6 @@ async function copySecret() {
 </template>
 
 <style scoped>
-.code-block { background: #0f172a; color: #e2e8f0; font-family: var(--mono); font-size: 11.5px; padding: 12px 14px; border-radius: 10px; overflow-x: auto; line-height: 1.7; margin: 0; }
-.secret-box { font-family: var(--mono); font-size: 14px; background: #f0fdf4; border: 1px solid #bbf7d0; color: #15803d; padding: 14px; border-radius: 10px; word-break: break-all; user-select: all; }
+.code-block { background: var(--code-bg); color: #e2e8f0; border: 1px solid var(--line); font-family: var(--mono); font-size: 11.5px; padding: 12px 14px; border-radius: 10px; overflow-x: auto; line-height: 1.7; margin: 0; }
+.secret-box { font-family: var(--mono); font-size: 14px; background: var(--green-soft); border: 1px solid var(--green-border); color: var(--green-ink); padding: 14px; border-radius: 10px; word-break: break-all; user-select: all; }
 </style>

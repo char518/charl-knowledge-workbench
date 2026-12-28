@@ -76,6 +76,7 @@ const totals = computed(() => ({
 }))
 
 let hasLoaded = false
+let searchTimer = null
 onMounted(async () => { await load(); hasLoaded = true; try { kbs.value = (await api.kbs()).knowledgeBases || [] } catch {} })
 onActivated(() => { if (hasLoaded) load() })
 async function load() {
@@ -89,7 +90,11 @@ async function load() {
   } catch (e) { toast(e.message, 'error') }
   finally { loading.value = false }
 }
-watch([query, kbFilter, statusFilter], () => { page.value = 1; selectedIds.value = []; load() })
+watch([kbFilter, statusFilter], () => { page.value = 1; selectedIds.value = []; load() })
+watch(query, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => { page.value = 1; selectedIds.value = []; load() }, 300)
+})
 watch(page, () => load())
 async function doReindex() {
   if (!reindexing.value) return
@@ -108,9 +113,13 @@ async function doDelete() {
   if (!deleting.value) return
   busy.value = true
   try {
+    const name = deleting.value.name
     await api.removeDocument(deleting.value.id)
-    docs.value = docs.value.filter(d => d.id !== deleting.value.id)
-    toast(`已删除《${deleting.value.name}》及其 Chunk / 向量`, 'success')
+    selectedIds.value = selectedIds.value.filter(id => id !== deleting.value.id)
+    total.value = Math.max(0, total.value - 1)
+    if (docs.value.length <= 1 && page.value > 1) page.value--
+    else await load()
+    toast(`已删除《${name}》及其 Chunk / 向量`, 'success')
     deleting.value = null
     refreshStats(true)
   } catch (e) { toast(e.message, 'error') }
@@ -210,7 +219,6 @@ function openFile(d) {
                     <div v-if="(d.tags || []).length" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px"><span v-for="t in d.tags" :key="t" class="badge outline" style="font-size:9px;padding:1px 5px">{{ t }}</span></div>
                     <div class="sub"><span v-if="sourceLabel(d.source_type)">{{ sourceLabel(d.source_type) }} · </span>{{ d.page_count ? d.page_count + ' 页' : '无页码' }} · {{ (d.char_count || 0).toLocaleString() }} 字符</div>
                   </div>
-                  <button class="icon-btn" title="查看原文件" aria-label="查看原文件" @click.stop="openFile(d)"><Icon name="external" :size="14" /></button>
                 </div>
               </td>
               <td><span class="badge outline">{{ d.kb }}</span></td>
@@ -226,6 +234,7 @@ function openFile(d) {
               <td style="color:var(--muted);white-space:nowrap">{{ fmtTime(d.updated_at) }}</td>
               <td>
                 <div class="td-actions">
+                  <button class="icon-btn" title="查看原文件" aria-label="查看原文件" @click="openFile(d)"><Icon name="external" :size="14" /></button>
                   <button class="icon-btn" title="查看切分" aria-label="查看切分" @click="router.push('/admin/chunks/' + d.id)"><Icon name="layers" :size="14" /></button>
                   <button class="icon-btn" title="检索测试" aria-label="检索测试" @click="router.push('/admin/retrieval/' + d.id)"><Icon name="search" :size="14" /></button>
                   <button class="icon-btn" title="重命名 / 移动 / 标签" aria-label="编辑文档" @click="openEdit(d)"><Icon name="edit" :size="14" /></button>
@@ -341,7 +350,7 @@ function openFile(d) {
 
     <Modal v-if="deleting" title="删除文档" width="500px" @close="!busy && (deleting = null)">
       <template #desc><p>将物理删除《{{ deleting.name }}》的源文件、全部 Chunk 与向量索引，该操作不可恢复。</p></template>
-      <div style="background:var(--red-soft);border:1px solid #fbd5d5;border-radius:12px;padding:12px 14px;font-size:12px;color:#b42318">
+      <div style="background:var(--red-soft);border:1px solid var(--red-border);border-radius:12px;padding:12px 14px;font-size:12px;color:var(--red-ink)">
         已存在的会话引用不会被删除，但后续检索将无法再命中该文档。
       </div>
       <template #footer>

@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from .. import auth, config, db, ingest, jobs, ratelimit, services
+from .. import auth, config, db, ingest, jobs, ratelimit, services, storage
 from ..errors import public_error_message
 
 router = APIRouter(prefix="/api", tags=["documents"])
@@ -246,9 +246,10 @@ def document_detail(doc_id: str, user: dict = Depends(auth.require_admin)):
 @router.get("/documents/{doc_id}/file")
 def document_file(doc_id: str, user: dict = Depends(auth.get_current_user)):
     doc = services.get_document_for_user(doc_id, user)
-    path = config.UPLOAD_DIR / (doc.get("path") or "")
-    if not path.exists():
+    key = doc.get("path") or ""
+    if not key:
         raise HTTPException(404, "源文件不存在")
+    store = storage.get_storage()
     ext = Path(doc["name"]).suffix.lower()
     inline_ok = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tiff", ".bmp", ".txt", ".md"}
     disp = "inline" if ext in inline_ok else "attachment"
@@ -262,7 +263,15 @@ def document_file(doc_id: str, user: dict = Depends(auth.get_current_user)):
         ".webp": "image/webp", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8",
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     }.get(ext, "application/octet-stream")
-    return FileResponse(str(path), media_type=mime, headers=headers)
+    local = store.local_path(key) if hasattr(store, "local_path") else None
+    if local is not None:
+        return FileResponse(str(local), media_type=mime, headers=headers)
+    if not store.exists(key):
+        raise HTTPException(404, "源文件不存在")
+    signed = store.presign_url(key, expires_s=300)
+    if signed:
+        return RedirectResponse(url=signed, status_code=302)
+    return Response(content=store.read_bytes(key), media_type=mime, headers=headers)
 
 
 @router.get("/documents/{doc_id}/preview")
@@ -310,8 +319,9 @@ def patch_document(doc_id: str, body: DocumentPatch, user: dict = Depends(auth.r
     db.execute(f"UPDATE documents SET {', '.join(fields)} WHERE id = ?", params)
     if body.kb_id is not None:
         new_kb = db.query_one("SELECT slug FROM knowledge_bases WHERE id = ?", (body.kb_id,))["slug"]
-        with db.transaction() as conn:
-            conn.execute("UPDATE chunks_fts SET kb_id = ? WHERE doc_id = ?", (body.kb_id, doc_id))
+        if not db.db_dialect.is_pg():
+            with db.transaction() as conn:
+                conn.execute("UPDATE chunks_fts SET kb_id = ? WHERE doc_id = ?", (body.kb_id, doc_id))
         store = ingest.get_vector_store()
         if store is not None:
             try:
@@ -368,8 +378,9 @@ def batch_documents(body: BatchDocRequest, user: dict = Depends(auth.require_adm
                 continue
             db.execute("UPDATE documents SET kb_id=?, kb=?, updated_at=? WHERE id=?",
                        (body.kb_id, kb["slug"], now, did))
-            with db.transaction() as conn:
-                conn.execute("UPDATE chunks_fts SET kb_id=? WHERE doc_id=?", (body.kb_id, did))
+            if not db.db_dialect.is_pg():
+                with db.transaction() as conn:
+                    conn.execute("UPDATE chunks_fts SET kb_id=? WHERE doc_id=?", (body.kb_id, did))
             if store is not None:
                 try:
                     store.rebuild_doc(did)

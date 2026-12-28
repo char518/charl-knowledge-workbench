@@ -3,6 +3,7 @@
 依赖 `psycopg[binary,pool]`（见 backend/requirements-saas.txt）。
 默认 SQLite 单机模式下不会被导入，零额外运行时开销。
 """
+import json
 import logging
 import threading
 from contextlib import contextmanager
@@ -110,7 +111,7 @@ def search_tsv(terms: Iterable[str], limit: int = 40, kb_ids: Optional[list[str]
         params.extend(doc_ids)
     for tag in (tags or []):
         where.append("d.tags @> %s::jsonb")
-        params.append(f'["{tag}"]')
+        params.append(json.dumps([str(tag)], ensure_ascii=False))
     params.append(int(limit))
     sql = (
         "SELECT c.id AS chunk_id, ts_rank_cd(c.search_tsv, to_tsquery('simple', %s)) AS rank "

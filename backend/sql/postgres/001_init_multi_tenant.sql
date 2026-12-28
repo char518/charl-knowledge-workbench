@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS tenants (
 
 CREATE TABLE IF NOT EXISTS tenant_domains (
   domain TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   verified BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -52,7 +52,7 @@ ON CONFLICT (id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   username TEXT NOT NULL,
   display_name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
@@ -69,7 +69,7 @@ CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);
 
 CREATE TABLE IF NOT EXISTS knowledge_bases (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   slug TEXT NOT NULL,
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS knowledge_bases (
 CREATE INDEX IF NOT EXISTS idx_kbs_tenant ON knowledge_bases(tenant_id);
 
 CREATE TABLE IF NOT EXISTS kb_permissions (
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   kb_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   permission TEXT NOT NULL DEFAULT 'read',
@@ -98,7 +98,7 @@ CREATE INDEX IF NOT EXISTS idx_kb_perms_tenant ON kb_permissions(tenant_id);
 
 CREATE TABLE IF NOT EXISTS auth_audit (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   username TEXT NOT NULL DEFAULT '',
   user_id TEXT NOT NULL DEFAULT '',
   event TEXT NOT NULL,
@@ -110,7 +110,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON auth_audit(tenant_id, cre
 
 CREATE TABLE IF NOT EXISTS api_keys (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   key_prefix TEXT NOT NULL,
   key_hash TEXT NOT NULL UNIQUE,
@@ -131,7 +131,7 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_tenant ON api_keys(tenant_id);
 
 CREATE TABLE IF NOT EXISTS data_sources (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   kb_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
   provider TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -150,7 +150,7 @@ CREATE INDEX IF NOT EXISTS idx_sources_tenant ON data_sources(tenant_id);
 
 CREATE TABLE IF NOT EXISTS documents (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   kb_id TEXT REFERENCES knowledge_bases(id) ON DELETE SET NULL,
   kb TEXT NOT NULL DEFAULT 'default',
   source_id TEXT,
@@ -187,7 +187,7 @@ CREATE INDEX IF NOT EXISTS idx_docs_tags_gin ON documents USING GIN (tags);
 
 CREATE TABLE IF NOT EXISTS sections (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
   idx INTEGER NOT NULL,
   title TEXT NOT NULL,
@@ -199,7 +199,7 @@ CREATE INDEX IF NOT EXISTS idx_sections_doc ON sections(doc_id);
 
 CREATE TABLE IF NOT EXISTS chunks (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
   section_id TEXT,
   parent_id TEXT,
@@ -227,7 +227,7 @@ CREATE INDEX IF NOT EXISTS idx_chunks_search_tsv ON chunks USING GIN (search_tsv
 
 CREATE TABLE IF NOT EXISTS ingest_jobs (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   job_type TEXT NOT NULL,
   kb_id TEXT,
   source_id TEXT,
@@ -248,7 +248,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_tenant_status ON ingest_jobs(tenant_id, stat
 
 CREATE TABLE IF NOT EXISTS ingest_events (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   doc_id TEXT,
   stage TEXT,
   status TEXT,
@@ -262,7 +262,7 @@ CREATE INDEX IF NOT EXISTS idx_events_tenant_doc ON ingest_events(tenant_id, doc
 
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   user_id TEXT,
   kb_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
   title TEXT NOT NULL,
@@ -275,7 +275,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_tenant_user ON sessions(tenant_id, user_
 
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   role TEXT NOT NULL,
   content TEXT NOT NULL,
@@ -286,7 +286,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_
 
 CREATE TABLE IF NOT EXISTS message_feedback (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL,
@@ -299,7 +299,7 @@ CREATE INDEX IF NOT EXISTS idx_feedback_tenant ON message_feedback(tenant_id);
 
 CREATE TABLE IF NOT EXISTS query_logs (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   session_id TEXT,
   user_id TEXT,
   kb_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -319,7 +319,7 @@ CREATE INDEX IF NOT EXISTS idx_logs_tenant_created ON query_logs(tenant_id, crea
 
 CREATE TABLE IF NOT EXISTS recall_tests (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   kb_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
   query TEXT NOT NULL,
   expected_doc_id TEXT,
@@ -333,7 +333,7 @@ CREATE INDEX IF NOT EXISTS idx_recall_tests_kb ON recall_tests(tenant_id, kb_id)
 
 CREATE TABLE IF NOT EXISTS recall_runs (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   kb_id TEXT NOT NULL,
   total INTEGER NOT NULL DEFAULT 0,
   hit_count INTEGER NOT NULL DEFAULT 0,
@@ -345,7 +345,7 @@ CREATE INDEX IF NOT EXISTS idx_recall_runs_kb ON recall_runs(tenant_id, kb_id);
 
 CREATE TABLE IF NOT EXISTS answer_corrections (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   message_id TEXT NOT NULL,
   session_id TEXT,
   kb_id TEXT,
@@ -362,7 +362,7 @@ CREATE INDEX IF NOT EXISTS idx_corrections_msg ON answer_corrections(tenant_id, 
 
 CREATE TABLE IF NOT EXISTS im_bots (
   id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   provider TEXT NOT NULL,
   kb_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -381,7 +381,7 @@ CREATE INDEX IF NOT EXISTS idx_im_bots_tenant ON im_bots(tenant_id);
 
 CREATE TABLE IF NOT EXISTS im_event_dedup (
   event_id TEXT PRIMARY KEY,
-  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '') REFERENCES tenants(id) ON DELETE CASCADE,
   provider TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
 );

@@ -24,11 +24,11 @@ def health():
     provider = get_embedding_provider()
     store = get_vector_store()
     checks = [
-        {"id": "db", "ok": bool(db.query_one("SELECT 1 AS x")), "detail": "SQLite 可读"},
-        {"id": "fts", "ok": db.fts_available(), "detail": "FTS5 全文索引"},
+        {"id": "db", "ok": bool(db.query_one("SELECT 1 AS x")), "detail": "PostgreSQL 可读" if db_dialect.is_pg() else "SQLite 可读"},
+        {"id": "fts", "ok": db.fts_available(), "detail": "PG tsvector 全文索引" if db_dialect.is_pg() else "FTS5 全文索引"},
         {"id": "vector", "ok": store is not None, "detail": getattr(store, "backend", "unavailable")},
         {"id": "embedding", "ok": not provider.degraded, "detail": provider.signature()},
-        {"id": "uploads", "ok": config.UPLOAD_DIR.exists(), "detail": str(config.UPLOAD_DIR)},
+        {"id": "uploads", "ok": config.STORAGE_BACKEND == "s3" or config.UPLOAD_DIR.exists(), "detail": f"s3://{config.S3_BUCKET}" if config.STORAGE_BACKEND == "s3" else str(config.UPLOAD_DIR)},
     ]
     return {
         "status": "online" if all(c["ok"] for c in checks) else "degraded",
@@ -44,28 +44,82 @@ def admin_readiness(user: dict = Depends(auth.require_admin)):
     return readiness.report()
 
 
-@router.get("/logs/export")
-def logs_export(limit: int = 1000, insufficient: Optional[str] = None, user: dict = Depends(auth.require_admin)):
-    import csv
-    import io
-    from fastapi.responses import StreamingResponse
-    limit = min(10000, max(1, limit))
+def _logs_where(insufficient: Optional[str] = None, q: str = "", channel: str = "", feedback: str = ""):
     where = ["1=1"]
     params = []
     if insufficient in ("0", "1"):
         where.append("l.insufficient = ?"); params.append(int(insufficient))
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        where.append("(l.question LIKE ? OR l.answer LIKE ?)")
+        params.extend([like, like])
+    if channel == "im":
+        where.append("l.user_id LIKE 'im:%'")
+    elif channel == "api":
+        where.append("l.user_id LIKE 'apikey:%'")
+    elif channel == "web":
+        where.append("COALESCE(l.user_id, '') NOT LIKE 'im:%' AND COALESCE(l.user_id, '') NOT LIKE 'apikey:%'")
+    if feedback in ("1", "-1"):
+        where.append("l.feedback = ?"); params.append(int(feedback))
+    elif feedback == "0":
+        where.append("(l.feedback IS NULL OR l.feedback = 0)")
+    return " AND ".join(where), params
+
+
+def _channel_actor_maps():
+    bot_names = {}
+    key_names = {}
+    try:
+        for b in db.query("SELECT id, name, provider FROM im_bots"):
+            bot_names[b["id"]] = (b.get("provider") or "", b.get("name") or "")
+    except Exception:
+        pass
+    try:
+        for k in db.query("SELECT id, name FROM api_keys"):
+            key_names[k["id"]] = k.get("name") or ""
+    except Exception:
+        pass
+    return bot_names, key_names
+
+
+def _describe_actor(user_id: str, user_name: str, username: str, bot_names: dict, key_names: dict):
+    uid = user_id or ""
+    if uid.startswith("im:"):
+        parts = uid.split(":", 3)
+        prov = parts[1] if len(parts) > 1 else ""
+        bid = parts[2] if len(parts) > 2 else ""
+        prov_label = {"feishu": "飞书", "dingtalk": "钉钉"}.get(prov, "IM")
+        _, bname = bot_names.get(bid, (prov, ""))
+        return "im", f"{prov_label} · {bname}" if bname else f"{prov_label}机器人"
+    if uid.startswith("apikey:"):
+        kid = uid.split(":", 1)[1]
+        kname = key_names.get(kid, "")
+        return "api", f"API · {kname}" if kname else "开放 API"
+    return "web", user_name or username or "—"
+
+
+@router.get("/logs/export")
+def logs_export(limit: int = 1000, insufficient: Optional[str] = None, q: str = "",
+                channel: str = "", feedback: str = "", user: dict = Depends(auth.require_admin)):
+    import csv
+    import io
+    from fastapi.responses import StreamingResponse
+    limit = min(10000, max(1, limit))
+    clause, params = _logs_where(insufficient=insufficient, q=q, channel=channel, feedback=feedback)
     rows = db.query(
-        """SELECT l.created_at, u.username, l.question, l.answer, l.mode, l.latency_ms, l.top_score,
+        """SELECT l.created_at, l.user_id, u.username, u.display_name, l.question, l.answer, l.mode, l.latency_ms, l.top_score,
                   l.source_count, l.insufficient, l.feedback, l.research
            FROM query_logs l LEFT JOIN users u ON u.id = l.user_id
-           WHERE """ + " AND ".join(where) + " ORDER BY l.created_at DESC LIMIT ?",
+           WHERE """ + clause + " ORDER BY l.created_at DESC LIMIT ?",
         params + [limit],
     )
+    bot_names, key_names = _channel_actor_maps()
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["时间", "用户", "问题", "回答", "模式", "耗时ms", "top分", "来源数", "证据不足", "反馈", "深度研究"])
+    w.writerow(["时间", "渠道", "用户", "问题", "回答", "模式", "耗时ms", "top分", "来源数", "证据不足", "反馈", "深度研究"])
     for r in rows:
-        w.writerow([r["created_at"], r["username"] or "", r["question"], r["answer"], r["mode"],
+        ch, actor = _describe_actor(r.get("user_id"), r.get("display_name"), r.get("username"), bot_names, key_names)
+        w.writerow([r["created_at"], ch, actor, r["question"], r["answer"], r["mode"],
                     r["latency_ms"], r["top_score"], r["source_count"], r["insufficient"], r["feedback"],
                     r["research"] or 0])
     buf.seek(0)
@@ -209,23 +263,33 @@ def retrieval_search(body: RetrievalRequest, user: dict = Depends(auth.require_a
 
 
 @router.get("/logs")
-def logs(limit: int = 50, insufficient: Optional[str] = None, user: dict = Depends(auth.require_admin)):
-    limit = min(200, max(1, limit))
-    where = ["1=1"]
-    params = []
-    if insufficient in ("0", "1"):
-        where.append("l.insufficient = ?"); params.append(int(insufficient))
+def logs(limit: int = 50, page: int = 1, pageSize: int = 0, insufficient: Optional[str] = None,
+         q: str = "", channel: str = "", feedback: str = "", user: dict = Depends(auth.require_admin)):
+    size = min(200, max(1, pageSize or limit))
+    page = max(1, page)
+    offset = (page - 1) * size if pageSize else 0
+    clause, params = _logs_where(insufficient=insufficient, q=q, channel=channel, feedback=feedback)
+    total = db.query_one("SELECT COUNT(*) AS n FROM query_logs l WHERE " + clause, params)["n"]
     rows = db.query(
         """SELECT l.*, s.title AS session_title, u.display_name AS user_name, u.username,
-                  (SELECT corrected_answer FROM answer_corrections ac WHERE ac.message_id = l.message_id ORDER BY ac.created_at DESC LIMIT 1) AS corrected_answer,
-                  (SELECT chunk_id FROM answer_corrections ac WHERE ac.message_id = l.message_id ORDER BY ac.created_at DESC LIMIT 1) AS correction_chunk_id
+                  (SELECT corrected_answer FROM answer_corrections ac
+                    WHERE ac.message_id = COALESCE(NULLIF(l.message_id, ''), 'log:' || l.id)
+                    ORDER BY ac.created_at DESC LIMIT 1) AS corrected_answer,
+                  (SELECT chunk_id FROM answer_corrections ac
+                    WHERE ac.message_id = COALESCE(NULLIF(l.message_id, ''), 'log:' || l.id)
+                    ORDER BY ac.created_at DESC LIMIT 1) AS correction_chunk_id
            FROM query_logs l
            LEFT JOIN sessions s ON s.id = l.session_id
            LEFT JOIN users u ON u.id = l.user_id
-           WHERE """ + " AND ".join(where) + " ORDER BY l.created_at DESC LIMIT ?",
-        params + [limit],
+           WHERE """ + clause + " ORDER BY l.created_at DESC LIMIT ? OFFSET ?",
+        params + [size, offset],
     )
-    return {"logs": rows}
+    bot_names, key_names = _channel_actor_maps()
+    for r in rows:
+        ch, actor = _describe_actor(r.get("user_id"), r.get("user_name"), r.get("username"), bot_names, key_names)
+        r["channel"] = ch
+        r["actor_label"] = actor
+    return {"logs": rows, "total": total, "page": page, "pageSize": size}
 
 
 @router.get("/events")
@@ -303,9 +367,13 @@ def admin_usage(days: int = 30, user: dict = Depends(auth.require_admin)):
            WHERE m.role = 'assistant' AND m.created_at >= ? GROUP BY s.user_id""", (cutoff,),
     )
     tok_by_user = {r["user_id"]: int(r["tokens"] or 0) for r in tok_rows}
+    bot_names, key_names = _channel_actor_maps()
     for u in users:
         u["refused"] = int(u["refused"] or 0)
         u["tokens"] = tok_by_user.get(u["user_id"], 0)
+        if not u.get("display_name") and not u.get("username"):
+            _, actor = _describe_actor(u.get("user_id"), "", "", bot_names, key_names)
+            u["display_name"] = actor
     total_q = sum(d["questions"] for d in daily)
     total_refused = sum(d["refused"] for d in daily)
     total_tokens = sum(d["tokens"] for d in daily)

@@ -10,7 +10,7 @@ from typing import Optional
 
 from fastapi import Depends, HTTPException, Request
 
-from . import config, db
+from . import config, db, tenant
 
 logger = logging.getLogger("ragagent.auth")
 PBKDF2_ITERATIONS = 200_000
@@ -59,6 +59,7 @@ def create_token(user: dict) -> str:
     payload = {
         "sub": user["id"],
         "role": user["role"],
+        "tid": user.get("tenant_id") or tenant.current_tenant_id(),
         "ver": int(user.get("token_version") or 0),
         "exp": int(time.time()) + config.AUTH_TOKEN_DAYS * 86400,
     }
@@ -191,6 +192,18 @@ def _token_from_request(request: Request) -> Optional[str]:
     return None
 
 
+def _enforce_tenant_binding(request: Request, bound_tenant_id: Optional[str]):
+    """校验客户端显式传入的 X-Tenant-Id / ?tenant= 必须与凭证所属租户一致，防改头跨租户越权。"""
+    expected = (bound_tenant_id or "").strip() or tenant.DEFAULT_TENANT_ID
+    explicit = bool(getattr(request.state, "tenant_explicit", False))
+    current = (getattr(request.state, "tenant_id", None) or tenant.current_tenant_id()).strip()
+    if explicit and current != expected:
+        logger.warning("blocked cross-tenant attempt: header=%s expected=%s path=%s", current, expected, request.url.path)
+        raise HTTPException(403, "禁止跨租户访问")
+    request.state.tenant_id = expected
+    return expected
+
+
 def get_current_user(request: Request) -> dict:
     token = _token_from_request(request)
     if not token:
@@ -198,12 +211,20 @@ def get_current_user(request: Request) -> dict:
     payload = verify_token(token)
     if not payload:
         raise HTTPException(401, "登录凭证无效或已过期")
+    token_tid = (payload.get("tid") or tenant.DEFAULT_TENANT_ID).strip()
+    _enforce_tenant_binding(request, token_tid)
     user = db.query_one("SELECT * FROM users WHERE id = ?", (payload.get("sub"),))
     if not user or user.get("status") != "active":
         raise HTTPException(401, "账号不存在或已停用")
+    user_tid = (user.get("tenant_id") or token_tid or tenant.DEFAULT_TENANT_ID).strip()
+    if user_tid != token_tid:
+        raise HTTPException(403, "登录凭证租户不匹配，请重新登录")
+    _enforce_tenant_binding(request, user_tid)
     if int(payload.get("ver") or 0) != int(user.get("token_version") or 0):
         raise HTTPException(401, "登录凭证已失效，请重新登录")
-    return public_user(user)
+    out = public_user(user)
+    out["tenant_id"] = user_tid
+    return out
 
 
 def get_optional_user(request: Request) -> Optional[dict]:
@@ -285,6 +306,7 @@ def get_api_key(request: Request) -> dict:
         raise HTTPException(401, "API Key 不存在或已停用")
     if row.get("expires_at") and row["expires_at"] < db.now_iso():
         raise HTTPException(401, "API Key 已过期")
+    _enforce_tenant_binding(request, row.get("tenant_id") or tenant.current_tenant_id())
     row["scopes"] = db.json_load(row.get("scopes"), []) or []
     row["kb_ids"] = db.json_load(row.get("kb_ids"), []) or []
     db.execute("UPDATE api_keys SET last_used_at = ?, use_count = use_count + 1 WHERE id = ?", (db.now_iso(), row["id"]))

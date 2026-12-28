@@ -34,16 +34,25 @@ const terms = computed(() => data.value?.terms || [])
 const counts = computed(() => data.value?.counts || { chunks: 0, vector: 0, bm25: 0 })
 const breakdown = computed(() => data.value?.breakdown || { vectorMs: 0, bm25Ms: 0 })
 const evidenceGate = computed(() => data.value?.evidenceGate || null)
+const coreTerms = computed(() => {
+  const keys = evidenceGate.value?.keyTerms
+  if (keys && keys.length) return keys
+  return terms.value
+})
+const extraBigrams = computed(() => {
+  const keys = new Set(coreTerms.value)
+  return terms.value.filter(t => !keys.has(t))
+})
 
 onMounted(async () => {
   try {
-    docs.value = (await api.documents()).documents
+    docs.value = (await api.documents({ page: 1, pageSize: 200 })).documents
     kbs.value = (await api.kbs()).knowledgeBases || []
   } catch {}
   run()
 })
 onActivated(async () => {
-  try { docs.value = (await api.documents()).documents } catch {}
+  try { docs.value = (await api.documents({ page: 1, pageSize: 200 })).documents } catch {}
   if (data.value && query.value.trim() && !loading.value) run()
 })
 watch(() => route.params.docId, id => {
@@ -207,9 +216,16 @@ function openChunk(h) {
           <div class="eyebrow">QUERY TERMS</div>
           <h3>查询词切分</h3>
           <div class="term-cloud">
-            <span v-for="(t, i) in terms" :key="t" class="term-chip" :class="{ hot: top?.keywords?.includes(t) }">{{ t }}</span>
+            <span v-for="t in coreTerms" :key="t" class="term-chip" :class="{ hot: top?.keywords?.includes(t) }">{{ t }}</span>
+            <span v-if="!coreTerms.length" class="form-hint" style="margin:0">暂无有效切词</span>
           </div>
-          <div style="font-size:10.5px;color:var(--muted);line-height:1.65;margin-top:12px">中文按二元组切分，配合 BM25 命中标题词、字段名、课程名与专有名词；向量召回补齐语义近似表达。</div>
+          <details v-if="extraBigrams.length" style="margin-top:10px">
+            <summary style="cursor:pointer;font-size:11px;color:var(--muted-2);user-select:none">查看 BM25 二元辅助切词（{{ extraBigrams.length }}）</summary>
+            <div class="term-cloud" style="margin-top:8px">
+              <span v-for="t in extraBigrams" :key="t" class="term-chip" style="opacity:.72">{{ t }}</span>
+            </div>
+          </details>
+          <div style="font-size:10.5px;color:var(--muted);line-height:1.65;margin-top:12px">优先展示核心主题词；二元切词用于 BM25 命中标题词与专有名词，向量召回补齐语义近似表达。</div>
         </div>
 
         <div v-if="top" class="chain-panel card">

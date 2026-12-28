@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from . import config, db
+from . import config, db, tenant
 from .errors import public_error_message
 
 logger = logging.getLogger("ragagent.jobs")
@@ -53,22 +53,25 @@ def progress_callback(job_id: str):
     return cb
 
 
-def _run_job(job_id: str, fn):
-    try:
-        update_job(job_id, status="running", started_at=db.now_iso(), stage="running", progress=max(1, (get_job(job_id) or {}).get("progress") or 1))
-        fn(job_id)
-        cur = get_job(job_id) or {}
-        if cur.get("status") != "failed":
-            update_job(job_id, status="succeeded", progress=100, stage=cur.get("stage") if cur.get("stage") == "ready" else "ready", finished_at=db.now_iso())
-    except Exception as exc:
-        logger.exception("job %s failed", job_id)
-        # 错误详情（含绝对路径/底层异常）只写服务端日志，前端只看到脱敏后的人话提示（P0-4）
-        update_job(job_id, status="failed", error=public_error_message(exc)[:1000], finished_at=db.now_iso())
+def _run_job(job_id: str, fn, tenant_id: str | None = None):
+    with tenant.tenant_scope(tenant_id or tenant.DEFAULT_TENANT_ID):
+        try:
+            update_job(job_id, status="running", started_at=db.now_iso(), stage="running", progress=max(1, (get_job(job_id) or {}).get("progress") or 1))
+            fn(job_id)
+            cur = get_job(job_id) or {}
+            if cur.get("status") != "failed":
+                update_job(job_id, status="succeeded", progress=100, stage=cur.get("stage") if cur.get("stage") == "ready" else "ready", finished_at=db.now_iso())
+        except Exception as exc:
+            logger.exception("job %s failed", job_id)
+            # 错误详情（含绝对路径/底层异常）只写服务端日志，前端只看到脱敏后的人话提示（P0-4）
+            update_job(job_id, status="failed", error=public_error_message(exc)[:1000], finished_at=db.now_iso())
 
 
-def submit_job(job_type: str, fn, kb_id=None, source_id=None, doc_id=None, created_by=None, total_items=1, detail=""):
-    job_id = create_job(job_type, kb_id, source_id, doc_id, created_by, total_items, detail)
-    _executor.submit(_run_job, job_id, fn)
+def submit_job(job_type: str, fn, kb_id=None, source_id=None, doc_id=None, created_by=None, total_items=1, detail="", tenant_id: str | None = None):
+    tid = (tenant_id or tenant.current_tenant_id()).strip() or tenant.DEFAULT_TENANT_ID
+    with tenant.tenant_scope(tid):
+        job_id = create_job(job_type, kb_id, source_id, doc_id, created_by, total_items, detail)
+    _executor.submit(_run_job, job_id, fn, tid)
     return job_id
 
 
@@ -176,29 +179,33 @@ def scheduler_loop():
             else:
                 acquire_scheduler_leader(holder)  # renew heartbeat
             today = datetime.now(timezone.utc).date().isoformat()
-            if config.LOG_RETENTION_DAYS > 0 and today != last_purge:
-                n = db.purge_query_logs(config.LOG_RETENTION_DAYS)
-                last_purge = today
-                if n:
-                    logger.info("purged %d query_logs older than %d days", n, config.LOG_RETENTION_DAYS)
-            now = datetime.now(timezone.utc)
-            now_iso = now.isoformat(timespec="seconds").replace("+00:00", "Z")
-            rows = db.query("SELECT * FROM data_sources WHERE enabled = 1 AND COALESCE(sync_cron,'') != ''")
+            with tenant.system_scope():
+                if config.LOG_RETENTION_DAYS > 0 and today != last_purge:
+                    n = db.purge_query_logs(config.LOG_RETENTION_DAYS)
+                    last_purge = today
+                    if n:
+                        logger.info("purged %d query_logs older than %d days", n, config.LOG_RETENTION_DAYS)
+                now = datetime.now(timezone.utc)
+                now_iso = now.isoformat(timespec="seconds").replace("+00:00", "Z")
+                rows = db.query("SELECT * FROM data_sources WHERE enabled = 1 AND COALESCE(sync_cron,'') != ''")
             for src in rows:
                 nxt = src.get("next_sync_at")
                 if nxt and nxt > now_iso:
                     continue
-                # avoid duplicate running sync for same source
-                running = db.query_one(
-                    "SELECT id FROM ingest_jobs WHERE source_id = ? AND job_type = 'source_sync' AND status IN ('queued','running') LIMIT 1",
-                    (src["id"],),
-                )
-                if running:
-                    continue
-                next_at = next_run_time(src.get("sync_cron") or "", now)
-                db.execute("UPDATE data_sources SET next_sync_at = ? WHERE id = ?", (next_at, src["id"]))
-                from .connectors import sync_engine
-                submit_job("source_sync", lambda jid, sid=src["id"]: sync_engine.sync_source(sid, jid), kb_id=src.get("kb_id"), source_id=src["id"], detail="定时同步")
+                src_tid = (src.get("tenant_id") or tenant.DEFAULT_TENANT_ID).strip() or tenant.DEFAULT_TENANT_ID
+                with tenant.tenant_scope(src_tid):
+                    # avoid duplicate running sync for same source
+                    running = db.query_one(
+                        "SELECT id FROM ingest_jobs WHERE source_id = ? AND job_type = 'source_sync' AND status IN ('queued','running') LIMIT 1",
+                        (src["id"],),
+                    )
+                    if running:
+                        continue
+                    next_at = next_run_time(src.get("sync_cron") or "", now)
+                    db.execute("UPDATE data_sources SET next_sync_at = ? WHERE id = ?", (next_at, src["id"]))
+                    from .connectors import sync_engine
+                    submit_job("source_sync", lambda jid, sid=src["id"]: sync_engine.sync_source(sid, jid),
+                               kb_id=src.get("kb_id"), source_id=src["id"], detail="定时同步", tenant_id=src_tid)
         except Exception as exc:
             logger.warning("scheduler loop error: %s", exc)
         _scheduler_stop.wait(20)

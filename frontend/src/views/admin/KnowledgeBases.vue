@@ -170,7 +170,8 @@ async function savePerms() {
             <span class="badge" :class="kb.allow_external_llm ? 'blue' : 'red'">{{ kb.allow_external_llm ? '允许外部 LLM' : '禁止外发 LLM' }}</span>
             <span class="kb-stat">{{ kb.doc_count }} 文档</span>
             <span class="kb-stat">{{ kb.chunk_count }} Chunks</span>
-            <span class="kb-stat">{{ kb.member_count }} 授权成员</span>
+            <span v-if="kb.visibility === 'restricted'" class="kb-stat">{{ kb.member_count }} 授权成员</span>
+            <span v-else class="kb-stat">全员可访问</span>
           </div>
           <div class="kb-actions">
             <button class="btn xs" @click="openPerms(kb)"><Icon name="shield" :size="12" />权限授权</button>

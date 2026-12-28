@@ -48,3 +48,10 @@ test('renderMarkdown wraps code blocks with language and copy button', () => {
   assert.ok(html.includes('<del>删除</del>'))
   assert.ok(html.includes('<hr class="md-hr" />'))
 })
+
+test('renderMarkdown keeps brackets inside inline code untouched', () => {
+  const html = renderMarkdown('示例 `arr[0]` 与正文引用 [1]')
+  assert.ok(html.includes('<code>arr[0]</code>'))
+  assert.ok(html.includes('data-cite="1"'))
+  assert.ok(!html.includes('data-cite="0"'))
+})

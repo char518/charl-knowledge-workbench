@@ -89,11 +89,7 @@ def _refresh_index(c, content):
         )
         if db.fts_available():
             try:
-                conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (c["id"],))
-                conn.execute(
-                    "INSERT INTO chunks_fts (chunk_id, doc_id, kb_id, tokens_text) VALUES (?,?,?,?)",
-                    (c["id"], c["doc_id"], c.get("kb_id") or "kb_default", tokenize_fts(content)),
-                )
+                db.upsert_chunk_fts(conn, c["id"], c["doc_id"], c.get("kb_id") or "kb_default", tokenize_fts(content))
             except Exception:
                 pass
     store = ingest.get_vector_store()
@@ -195,10 +191,7 @@ def split_chunk(chunk_id: str, body: SplitRequest, user: dict = Depends(auth.req
         )
         if db.fts_available():
             try:
-                conn.execute(
-                    "INSERT INTO chunks_fts (chunk_id, doc_id, kb_id, tokens_text) VALUES (?,?,?,?)",
-                    (new_id, c["doc_id"], c.get("kb_id") or "kb_default", tokenize_fts(right)),
-                )
+                db.upsert_chunk_fts(conn, new_id, c["doc_id"], c.get("kb_id") or "kb_default", tokenize_fts(right), replace=False)
             except Exception:
                 pass
     _refresh_index(c, left)
@@ -238,7 +231,7 @@ def merge_chunks(body: MergeRequest, user: dict = Depends(auth.require_admin)):
         conn.execute("DELETE FROM chunks WHERE id = ?", (right["id"],))
         if db.fts_available():
             try:
-                conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (right["id"],))
+                db.delete_chunk_fts(conn, right["id"])
             except Exception:
                 pass
     _refresh_index(left, merged)
@@ -346,11 +339,7 @@ def patch_chunk(chunk_id: str, body: ChunkPatch, user: dict = Depends(auth.requi
             )
             if db.fts_available():
                 try:
-                    conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (chunk_id,))
-                    conn.execute(
-                        "INSERT INTO chunks_fts (chunk_id, doc_id, kb_id, tokens_text) VALUES (?,?,?,?)",
-                        (chunk_id, c["doc_id"], kb_id, tokenize_fts(new_content)),
-                    )
+                    db.upsert_chunk_fts(conn, chunk_id, c["doc_id"], kb_id, tokenize_fts(new_content))
                 except Exception:
                     pass
             conn.execute(
@@ -386,7 +375,7 @@ def delete_chunk(chunk_id: str, user: dict = Depends(auth.require_admin)):
         conn.execute("DELETE FROM chunks WHERE id = ?", (chunk_id,))
         if db.fts_available():
             try:
-                conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (chunk_id,))
+                db.delete_chunk_fts(conn, chunk_id)
             except Exception:
                 pass
         conn.execute(

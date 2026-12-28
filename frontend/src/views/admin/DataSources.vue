@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from '../../components/Icon.vue'
 import PageHeader from '../../components/PageHeader.vue'
@@ -16,22 +16,27 @@ const editing = ref(null)
 const deleting = ref(null)
 const busy = ref(false)
 const testingId = ref('')
+const syncingIds = ref({})
 const jobState = ref({})
 const configText = ref('{}')
+const activeAborters = new Set()
 
 const providers = {
   yuque: {
-    label: '语雀', badge: 'violet',
+    label: '语雀', short: '雀', badge: 'violet', cls: 'yuque',
+    summary: '通过 Personal / Team Token 自动同步语雀团队知识库与文档，支持私有化域名。',
     fields: [['token', 'Personal / Team Token'], ['base_url', 'API Base URL（可选）']],
     tip: '在语雀「个人设置 → Token」创建 Token；支持自定义企业私有域名。'
   },
   feishu: {
-    label: '飞书', badge: 'blue',
+    label: '飞书', short: '飞', badge: 'blue', cls: 'feishu',
+    summary: '接入飞书知识空间 Wiki、云文档 Docx、电子表格与多维表格，支持递归同步子文档与图片 OCR。',
     fields: [['app_id', 'App ID'], ['app_secret', 'App Secret'], ['base_url', 'API Base URL（可选）']],
     tip: '需要 wiki:wiki:readonly、docx:document:readonly、drive:drive:readonly、sheets:spreadsheet:readonly、bitable:app:readonly 权限，并将应用机器人添加为知识空间/文件夹协作者。'
   },
   tencent_docs: {
-    label: '腾讯文档', badge: 'green',
+    label: '腾讯文档', short: '腾', badge: 'green', cls: 'tencent',
+    summary: '支持企业 OAuth2 授权或登录态 Cookie 兜底，定期增量拉取云端文档更新。',
     fields: [['client_id', 'Client ID'], ['client_secret', 'Client Secret'], ['access_token', 'Access Token'], ['refresh_token', 'Refresh Token'], ['cookie', '企业登录态 Cookie（URL 导入兜底）']],
     tip: '推荐使用开放平台 OAuth2；未申请企业应用时，可填写合法登录态 Cookie 作为导出兜底。'
   }
@@ -61,6 +66,11 @@ onMounted(async () => {
   }
 })
 
+onBeforeUnmount(() => {
+  for (const c of activeAborters) c.abort()
+  activeAborters.clear()
+})
+
 async function load() {
   loading.value = true
   try {
@@ -71,9 +81,9 @@ async function load() {
   finally { loading.value = false }
 }
 
-function openCreate() {
+function openCreate(provider = 'yuque') {
   const kb = kbs.value[0]?.id || ''
-  form.value = blankForm('yuque')
+  form.value = blankForm(provider)
   form.value.kb_id = kb
   configText.value = '{}'
   editing.value = { __new: true }
@@ -142,6 +152,10 @@ async function test(src) {
   finally { testingId.value = '' }
 }
 async function sync(src, force = false) {
+  if (syncingIds.value[src.id]) return
+  syncingIds.value = { ...syncingIds.value, [src.id]: true }
+  const ctrl = new AbortController()
+  activeAborters.add(ctrl)
   try {
     const res = await api.syncSource(src.id, force)
     const jid = res.jobId
@@ -154,8 +168,19 @@ async function sync(src, force = false) {
       } else if (job.status === 'failed') {
         toast(job.error || '同步失败', 'error')
       }
-    }).catch(() => {})
-  } catch (e) { toast(e.message, 'error') }
+    }, ctrl.signal).catch(() => {}).finally(() => {
+      activeAborters.delete(ctrl)
+      const next = { ...syncingIds.value }
+      delete next[src.id]
+      syncingIds.value = next
+    })
+  } catch (e) {
+    activeAborters.delete(ctrl)
+    const next = { ...syncingIds.value }
+    delete next[src.id]
+    syncingIds.value = next
+    toast(e.message, 'error')
+  }
 }
 async function oauth(src) {
   try {
@@ -172,33 +197,42 @@ function statusTone(st) {
 </script>
 
 <template>
-  <div class="page-enter" style="display:flex;flex-direction:column;gap:22px">
-    <PageHeader eyebrow="CONNECTORS" title="数据源管理">
+  <div class="page-enter" style="display:flex;flex-direction:column;gap:20px">
+    <PageHeader title="数据源管理">
+      <template #desc><p>连接语雀、飞书与腾讯文档，支持定时同步与 SHA-256 增量更新。</p></template>
       <template #actions>
-        <button class="btn" @click="load"><Icon name="refresh" :size="15" />刷新</button>
-        <button class="btn primary" @click="openCreate"><Icon name="plus" :size="15" />添加数据源</button>
+        <button class="btn" @click="load"><Icon name="refresh" :size="14" />刷新</button>
+        <button class="btn primary" @click="openCreate('yuque')"><Icon name="plus" :size="14" />添加数据源</button>
       </template>
     </PageHeader>
 
     <div class="section-card card">
       <div class="card-head">
         <div>
-          <div class="eyebrow">ONLINE DOCUMENTS</div>
           <h2>在线文档连接器</h2>
-          <div class="sub">支持语雀、飞书（Wiki + Docx）、腾讯文档，支持手动同步、定时同步与内容增量比对（SHA-256 + version）。</div>
+          <div class="sub">自动拉取企业协作平台文档并实时构建向量与全文索引。</div>
         </div>
         <span class="count-pill">{{ sources.length }} 个数据源</span>
       </div>
 
-      <div v-if="loading" class="skeleton" style="height:140px;border-radius:16px" />
-      <div v-else-if="!sources.length" class="empty-soft">
-        <div class="big"><Icon name="link" :size="28" /></div>
-        还未配置在线文档数据源，点击右上角「添加数据源」接入语雀 / 飞书 / 腾讯文档。
-      </div>
+      <div v-if="loading" class="skeleton" style="height:140px;border-radius:12px" />
+      <template v-else-if="!sources.length">
+        <div class="connector-starter-grid">
+          <button v-for="p in providerList" :key="p.value" type="button" class="connector-starter" @click="openCreate(p.value)">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div class="cs-badge-ico" :class="p.cls">{{ p.short }}</div>
+              <span class="badge" :class="p.badge">支持增量同步</span>
+            </div>
+            <h3>接入{{ p.label }}</h3>
+            <p>{{ p.summary }}</p>
+            <span class="cs-cta">立即配置 <Icon name="arrow-right" :size="13" /></span>
+          </button>
+        </div>
+      </template>
       <div v-else class="source-list">
         <div v-for="s in sources" :key="s.id" class="source-item">
           <div class="source-item-main">
-            <div class="source-item-ico"><Icon name="link" :size="18" /></div>
+            <div class="source-item-ico"><Icon name="link" :size="17" /></div>
             <div style="min-width:0;flex:1">
               <div class="source-item-title">
                 {{ s.name }}
@@ -218,13 +252,13 @@ function statusTone(st) {
               </div>
               <div v-else-if="s.last_sync_status" class="source-item-meta">
                 <span class="badge" :class="statusTone(s.last_sync_status)">上次同步：{{ s.last_sync_status }}</span>
-                <span v-if="s.last_sync_error" style="color:#d92d20">{{ s.last_sync_error.slice(0, 120) }}</span>
+                <span v-if="s.last_sync_error" style="color:var(--red-ink)">{{ s.last_sync_error.slice(0, 120) }}</span>
               </div>
             </div>
           </div>
           <div class="source-item-actions">
             <button class="btn xs" :disabled="testingId === s.id" @click="test(s)"><span v-if="testingId === s.id" class="spin" /><Icon v-else name="zap" :size="12" />测试连接</button>
-            <button class="btn xs primary" @click="sync(s)"><Icon name="refresh" :size="12" />立即同步</button>
+            <button class="btn xs primary" :disabled="!!syncingIds[s.id]" @click="sync(s)"><span v-if="syncingIds[s.id]" class="spin" /><Icon v-else name="refresh" :size="12" />{{ syncingIds[s.id] ? '同步中' : '立即同步' }}</button>
             <button v-if="s.provider === 'tencent_docs'" class="btn xs" @click="oauth(s)">OAuth 授权</button>
             <button class="btn xs" @click="openEdit(s)"><Icon name="edit" :size="12" />编辑</button>
             <button class="btn xs danger" @click="deleting = s">删除</button>
@@ -248,7 +282,7 @@ function statusTone(st) {
         </div>
         <div class="field"><label>定时同步（可选）</label><input v-model="form.sync_cron" class="input" placeholder="interval:3600 或 0 * * * *" /></div>
       </div>
-      <div class="provider-tip">{{ providerMeta.tip }}</div>
+      <div class="provider-tip" style="margin-bottom:14px">{{ providerMeta.tip }}</div>
       <div class="cred-grid">
         <div v-for="[key, label] in providerMeta.fields" :key="key" class="field">
           <label>{{ label }}</label>

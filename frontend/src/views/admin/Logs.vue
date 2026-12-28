@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Icon from '../../components/Icon.vue'
 import PageHeader from '../../components/PageHeader.vue'
 import Modal from '../../components/Modal.vue'
+import MarkdownView from '../../components/MarkdownView.vue'
 import { api, downloadLogs } from '../../lib/api.js'
 import { fmtTime } from '../../lib/format.js'
 import { toast } from '../../store.js'
@@ -17,6 +18,17 @@ const corrBusy = ref(false)
 
 const tab = ref('logs')
 const tabTitle = computed(() => ({ logs: '问答日志', events: '入库事件', audit: '登录审计', usage: '用量统计' }[tab.value] || '问答日志'))
+const tabDesc = computed(() => ({
+  logs: '追踪每个问题命中的来源、拒答情况、员工反馈与纠错记录。',
+  events: '查看文档上传、解析、切分与向量写入各阶段事件与耗时。',
+  audit: '记录登录、锁定、密码变更、API Key 与 IM 机器人等安全操作留痕。',
+  usage: '按天与按成员汇总问答频次、拒答率、Token 消耗与估算成本。'
+}[tab.value] || ''))
+function refreshActiveTab() {
+  if (tab.value === 'audit') return loadAudit()
+  if (tab.value === 'usage') return loadUsage()
+  return load()
+}
 const logs = ref([])
 const events = ref([])
 const audit = ref([])
@@ -45,24 +57,44 @@ async function loadUsage() {
 }
 const loading = ref(true)
 const insufficient = ref(typeof route.query.insufficient === 'string' ? route.query.insufficient : '')
+const logQuery = ref('')
+const logChannel = ref('')
+const logFeedback = ref('')
+const logPage = ref(1)
+const logPageSize = 30
+const logTotal = ref(0)
+const logTotalPages = computed(() => Math.max(1, Math.ceil(logTotal.value / logPageSize)))
 const detail = ref(null)
+const CHANNEL_META = {
+  web: { label: '门户', tone: 'blue' },
+  im: { label: 'IM', tone: 'violet' },
+  api: { label: 'API', tone: 'gray' }
+}
 
 onMounted(load)
 async function exportCsv() {
   try {
     const params = { limit: 5000 }
     if (insufficient.value !== '') params.insufficient = insufficient.value
+    if (logQuery.value.trim()) params.q = logQuery.value.trim()
+    if (logChannel.value) params.channel = logChannel.value
+    if (logFeedback.value !== '') params.feedback = logFeedback.value
     await downloadLogs(params)
     toast('CSV 已导出', 'success')
   } catch (e) { toast(e.message, 'error') }
 }
-async function load() {
+async function load(resetPage = false) {
+  if (resetPage === true) logPage.value = 1
   loading.value = true
   try {
-    const params = { limit: 100 }
+    const params = { page: logPage.value, pageSize: logPageSize }
     if (insufficient.value !== '') params.insufficient = insufficient.value
+    if (logQuery.value.trim()) params.q = logQuery.value.trim()
+    if (logChannel.value) params.channel = logChannel.value
+    if (logFeedback.value !== '') params.feedback = logFeedback.value
     const [l, e] = await Promise.all([api.logs(params), api.events()])
     logs.value = l.logs || []
+    logTotal.value = l.total ?? logs.value.length
     events.value = e.events || []
   } catch (e) { toast(e.message, 'error') }
   finally { loading.value = false }
@@ -73,11 +105,14 @@ function openCorrection() {
   corrAddKb.value = true
 }
 async function saveCorrection() {
-  if (!detail.value?.message_id) return toast('该日志缺少消息关联，无法纠正', 'error')
+  if (!detail.value?.id) return
   if (corrText.value.trim().length < 2) return toast('请输入纠正后的回答', 'error')
   corrBusy.value = true
   try {
-    const r = await api.correctMessage(detail.value.message_id, { correctedAnswer: corrText.value.trim(), addToKb: corrAddKb.value })
+    const payload = { correctedAnswer: corrText.value.trim(), addToKb: corrAddKb.value }
+    const r = detail.value.message_id
+      ? await api.correctMessage(detail.value.message_id, payload)
+      : await api.correctLog(detail.value.id, payload)
     detail.value.corrected_answer = corrText.value.trim()
     detail.value.correction_chunk_id = r.correction.chunkId
     correcting.value = false
@@ -85,6 +120,11 @@ async function saveCorrection() {
     load()
   } catch (e) { toast(e.message, 'error') }
   finally { corrBusy.value = false }
+}
+function statusBadge(l) {
+  if (l.insufficient) return { text: '证据不足', cls: 'amber' }
+  if (!l.source_count) return { text: '无来源', cls: 'amber' }
+  return { text: '正常', cls: 'green' }
 }
 function addToRecall() {
   let kb = 'kb_default'
@@ -95,18 +135,18 @@ function addToRecall() {
 
 <template>
   <div class="page-enter" style="display:flex;flex-direction:column;gap:22px">
-    <PageHeader eyebrow="OBSERVABILITY" :title="tabTitle">
+    <PageHeader :title="tabTitle">
+      <template #desc><p>{{ tabDesc }}</p></template>
       <template #actions>
-        <button class="btn" @click="load"><Icon name="refresh" :size="15" />刷新</button>
-        <button class="btn" @click="exportCsv"><Icon name="download" :size="15" />导出 CSV</button>
+        <button class="btn" @click="refreshActiveTab"><Icon name="refresh" :size="14" />刷新</button>
+        <button v-if="tab === 'logs'" class="btn" @click="exportCsv"><Icon name="download" :size="14" />导出 CSV</button>
       </template>
     </PageHeader>
 
     <section class="section-card card">
-      <div class="card-head">
-        <div><div class="eyebrow">QUALITY & FEEDBACK</div><h2>问答记录与入库事件</h2><div class="sub">追踪每个问题命中的来源、拒答情况、员工赞踩反馈以及文档入库阶段事件。</div></div>
+      <div class="card-head" style="align-items:center">
         <div class="seg">
-          <button :class="{ active: tab === 'logs' }" @click="tab = 'logs'">问答日志 {{ logs.length }}</button>
+          <button :class="{ active: tab === 'logs' }" @click="tab = 'logs'">问答日志 {{ logTotal || logs.length }}</button>
           <button :class="{ active: tab === 'events' }" @click="tab = 'events'">入库事件 {{ events.length }}</button>
           <button :class="{ active: tab === 'audit' }" @click="tab = 'audit'">登录审计</button>
           <button :class="{ active: tab === 'usage' }" @click="tab = 'usage'">用量统计</button>
@@ -114,26 +154,43 @@ function addToRecall() {
       </div>
 
       <template v-if="tab === 'logs'">
-        <div class="table-toolbar" style="padding:0 0 14px">
+        <div class="filter-row" style="margin-bottom:14px">
           <div class="seg">
-            <button :class="{ active: insufficient === '' }" @click="insufficient = ''; load()">全部</button>
-            <button :class="{ active: insufficient === '1' }" @click="insufficient = '1'; load()">拒答 / 证据不足</button>
-            <button :class="{ active: insufficient === '0' }" @click="insufficient = '0'; load()">正常回答</button>
+            <button :class="{ active: insufficient === '' }" @click="insufficient = ''; load(true)">全部</button>
+            <button :class="{ active: insufficient === '1' }" @click="insufficient = '1'; load(true)">拒答 / 证据不足</button>
+            <button :class="{ active: insufficient === '0' }" @click="insufficient = '0'; load(true)">正常回答</button>
           </div>
+          <select v-model="logChannel" class="mini-select" @change="load(true)">
+            <option value="">全部渠道</option>
+            <option value="web">Web 门户</option>
+            <option value="im">钉钉 / 飞书</option>
+            <option value="api">开放 API</option>
+          </select>
+          <select v-model="logFeedback" class="mini-select" @change="load(true)">
+            <option value="">全部反馈</option>
+            <option value="-1">需改进（踩）</option>
+            <option value="1">有帮助（赞）</option>
+            <option value="0">未反馈</option>
+          </select>
+          <input v-model="logQuery" class="input" style="width:210px;height:34px;font-size:12.5px" placeholder="搜索问题或回答关键词" @keydown.enter="load(true)" />
+          <button class="btn sm" @click="load(true)">筛选</button>
           <span style="flex:1"></span>
-          <span class="form-hint">点击行查看完整问答与来源数量</span>
+          <span class="form-hint">共 {{ logTotal }} 条 · 点击行查看详情与纠错</span>
         </div>
         <div class="table-wrap">
           <table class="data-table" style="min-width:960px">
-            <thead><tr><th>时间</th><th>员工</th><th>问题</th><th>来源</th><th>耗时</th><th>拒答</th><th>反馈</th></tr></thead>
+            <thead><tr><th>时间</th><th>渠道 / 员工</th><th>问题</th><th>来源</th><th>耗时</th><th>状态</th><th>反馈</th></tr></thead>
             <tbody>
               <tr v-for="l in logs" :key="l.id" style="cursor:pointer" @click="detail = l">
                 <td style="white-space:nowrap;color:var(--muted)">{{ fmtTime(l.created_at) }}</td>
-                <td>{{ l.user_name || '—' }}</td>
-                <td style="max-width:360px"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550">{{ l.question }}</div><span v-if="l.research" class="badge violet" style="font-size:9px;padding:1px 5px;margin-top:2px">深度研究</span></td>
+                <td style="white-space:nowrap">
+                  <span class="badge" :class="CHANNEL_META[l.channel]?.tone || 'gray'" style="font-size:9.5px;padding:1px 6px;margin-right:6px">{{ CHANNEL_META[l.channel]?.label || '门户' }}</span>
+                  <span>{{ l.actor_label || l.user_name || '—' }}</span>
+                </td>
+                <td style="max-width:340px"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550">{{ l.question }}</div><span v-if="l.research" class="badge violet" style="font-size:9px;padding:1px 5px;margin-top:2px">深度研究</span></td>
                 <td>{{ l.source_count }}</td>
                 <td style="font-family:var(--mono);font-size:11px">{{ l.latency_ms }} ms</td>
-                <td><span class="badge" :class="l.insufficient ? 'amber' : 'green'">{{ l.insufficient ? '证据不足' : '正常' }}</span></td>
+                <td><span class="badge" :class="statusBadge(l).cls">{{ statusBadge(l).text }}</span></td>
                 <td>
                   <span v-if="l.feedback === 1" class="badge green"><Icon name="thumbs-up" :size="10" />有帮助</span>
                   <span v-else-if="l.feedback === -1" class="badge red"><Icon name="thumbs-down" :size="10" />需改进</span>
@@ -141,9 +198,16 @@ function addToRecall() {
                   <span v-if="l.corrected_answer" class="badge violet" style="margin-left:4px">已纠正</span>
                 </td>
               </tr>
-              <tr v-if="!logs.length"><td colspan="7"><div class="empty-row">暂无问答日志</div></td></tr>
+              <tr v-if="!logs.length"><td colspan="7"><div class="empty-row">暂无匹配的问答日志</div></td></tr>
             </tbody>
           </table>
+        </div>
+        <div v-if="logTotalPages > 1" style="display:flex;align-items:center;justify-content:space-between;margin-top:12px">
+          <span class="form-hint" style="margin:0">第 {{ logPage }} / {{ logTotalPages }} 页 · 每页 {{ logPageSize }} 条</span>
+          <div style="display:flex;gap:8px">
+            <button class="btn sm" :disabled="logPage <= 1 || loading" @click="logPage--; load()">上一页</button>
+            <button class="btn sm" :disabled="logPage >= logTotalPages || loading" @click="logPage++; load()">下一页</button>
+          </div>
         </div>
       </template>
 
@@ -261,7 +325,7 @@ function addToRecall() {
         <div class="qa-label">员工问题</div>
         <div class="qa-question">{{ detail.question }}</div>
         <div class="qa-label">助手回答</div>
-        <div class="qa-answer">{{ detail.answer }}</div>
+        <div class="qa-answer" style="white-space:normal"><MarkdownView :text="detail.answer || ''" /></div>
       </div>
       <div class="meta-grid" style="margin-top:16px">
         <div class="meta-item"><div class="k">来源数量</div><div class="v">{{ detail.source_count }}</div></div>
@@ -270,9 +334,9 @@ function addToRecall() {
         <div v-if="detail.research" class="meta-item"><div class="k">回答模式</div><div class="v">深度研究（Agentic RAG）</div></div>
         <div class="meta-item"><div class="k">员工反馈</div><div class="v">{{ detail.feedback === 1 ? '有帮助' : detail.feedback === -1 ? '需改进' : '未反馈' }}</div></div>
       </div>
-      <div v-if="detail.corrected_answer" style="margin-top:14px;padding:12px 14px;border:1px solid #ddd6fe;background:#f5f3ff;border-radius:12px">
-        <div class="qa-label" style="color:#6d28d9">管理员纠正</div>
-        <div class="qa-answer">{{ detail.corrected_answer }}</div>
+      <div v-if="detail.corrected_answer" class="corr-box">
+        <div class="qa-label" style="color:var(--violet-ink)">管理员纠正</div>
+        <div class="qa-answer" style="margin-top:6px">{{ detail.corrected_answer }}</div>
         <div v-if="detail.correction_chunk_id" class="form-hint" style="margin-top:6px">已沉淀为 QA 知识，可被后续检索命中</div>
       </div>
       <div v-if="correcting" style="margin-top:14px">

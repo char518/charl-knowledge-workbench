@@ -49,13 +49,19 @@ export function escapeHtml(s) {
 }
 
 function inline(s) {
-  return escapeHtml(s)
+  const codes = []
+  let out = escapeHtml(s).replace(/`([^`]+)`/g, (_, code) => {
+    const idx = codes.length
+    codes.push(`<code>${code}</code>`)
+    return `\u0000CODE${idx}\u0000`
+  })
+  out = out
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/~~(.+?)~~/g, '<del>$1</del>')
     .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\[(\d+)\]/g, '<button class="citation" data-cite="$1" title="查看来源 $1">$1</button>')
+    .replace(/\[(\d{1,3})\](?!\()/g, '<button class="citation" data-cite="$1" title="查看来源 $1">$1</button>')
     .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>')
+  return out.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codes[Number(i)] || '')
 }
 
 export function renderMarkdown(text) {

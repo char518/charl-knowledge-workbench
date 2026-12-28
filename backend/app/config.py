@@ -119,6 +119,7 @@ S3_ENDPOINT = os.getenv("S3_ENDPOINT", "")
 S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "")
 S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "")
 TENANT_HEADER = os.getenv("TENANT_HEADER", "X-Tenant-Id")
+STRICT_TENANT_HEADER = os.getenv("STRICT_TENANT_HEADER", "0").lower() in ("1", "true", "yes", "on")
 
 # 问答体验（G-09）与运营（G-08）
 CHAT_SUGGESTIONS = os.getenv("CHAT_SUGGESTIONS", "1").lower() in ("1", "true", "yes", "on")

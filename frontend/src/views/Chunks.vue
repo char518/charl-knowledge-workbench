@@ -50,13 +50,13 @@ const selectedDoc = computed(() => docs.value.find(d => d.id === docFilter.value
 
 let hasLoaded = false
 onMounted(async () => {
-  try { docs.value = (await api.documents()).documents } catch {}
+  try { docs.value = (await api.documents({ page: 1, pageSize: 200 })).documents } catch {}
   await load()
   hasLoaded = true
 })
 onActivated(async () => {
   if (!hasLoaded || locked.value) return
-  try { docs.value = (await api.documents()).documents } catch {}
+  try { docs.value = (await api.documents({ page: 1, pageSize: 200 })).documents } catch {}
   await load(true)
 })
 watch(() => route.params.docId, id => {
@@ -384,7 +384,7 @@ async function remove() {
             </div>
           </div>
 
-          <div style="display:flex;align-items:center;gap:10px;margin-top:16px;padding:11px 14px;background:#fbfcff;border:1px solid var(--line);border-radius:12px">
+          <div style="display:flex;align-items:center;gap:10px;margin-top:16px;padding:11px 14px;background:var(--bg-2);border:1px solid var(--line);border-radius:12px">
             <span style="font-size:12px;font-weight:650">参与检索</span>
             <span style="font-size:11px;color:var(--muted)">停用后该块不会出现在召回结果中</span>
             <span style="flex:1" />
@@ -433,7 +433,7 @@ async function remove() {
 
     <Modal v-if="deleting" title="删除 Chunk" width="480px" @close="deleting = false">
       <template #desc><p>将从向量索引与文档中移除该 Chunk，不可恢复。</p></template>
-      <div style="background:#f7f9fd;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:11.5px;color:var(--muted);max-height:120px;overflow:auto">
+      <div style="background:var(--bg-2);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:11.5px;color:var(--muted);max-height:120px;overflow:auto">
         {{ selected?.content.slice(0, 240) }}
       </div>
       <template #footer>
@@ -441,7 +441,6 @@ async function remove() {
         <button class="btn danger" @click="remove">确认删除</button>
       </template>
     </Modal>
-  </div>
 
     <Modal v-if="splitTarget" title="拆分 Chunk" width="680px" @close="!intervening && (splitTarget = null)">
       <template #desc><p>点击句子选择拆分点（在该句之后拆分）；两部分各需至少 8 字，拆分后立即重建向量与全文索引。</p></template>
@@ -478,4 +477,5 @@ async function remove() {
         <button class="btn primary" :disabled="intervening || !moveChars" @click="doMove"><span v-if="intervening" class="spin" />确认移动</button>
       </template>
     </Modal>
+  </div>
 </template>

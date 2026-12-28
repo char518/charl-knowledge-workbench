@@ -146,7 +146,7 @@ def test_tenant_middleware_header_propagation_and_sanitization(client):
     assert r1.status_code == 200
     assert r1.headers.get("X-Tenant-Id") == "tnt_acme"
 
-    # 非法字符自动回退默认租户，防止 header 注入
+    # 非法字符直接拒绝，防止 header 注入和租户上下文混淆
     r2 = client.get("/api/branding", headers={"X-Tenant-Id": "bad;tenant'id"})
-    assert r2.status_code == 200
-    assert r2.headers.get("X-Tenant-Id") == "tnt_default"
+    assert r2.status_code == 400
+    assert r2.json()["error"] == "非法的租户标识"

@@ -6,7 +6,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from . import config
+from . import config, db_dialect, tenant
 
 config.DATA_DIR.mkdir(parents=True, exist_ok=True)
 config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -56,17 +56,41 @@ def json_dump(v) -> str:
     return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
 
 
+class _PgCompatConn:
+    """包装 psycopg connection，让现有 `with db.transaction() as conn:` 自动转换 `?` → `%s`。"""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql: str, params=()):
+        return self._conn.execute(db_dialect.translate_placeholders(sql), tuple(params))
+
+    def executemany(self, sql: str, seq):
+        with self._conn.cursor() as cur:
+            cur.executemany(db_dialect.translate_placeholders(sql), list(seq))
+            return cur
+
+
 def query(sql: str, params=()) -> list[dict]:
+    if db_dialect.is_pg():
+        from . import db_pg
+        return db_pg.query(sql, params)
     rows = _get_conn().execute(sql, params).fetchall()
     return [dict(r) for r in rows]
 
 
 def query_one(sql: str, params=()):
+    if db_dialect.is_pg():
+        from . import db_pg
+        return db_pg.query_one(sql, params)
     r = _get_conn().execute(sql, params).fetchone()
     return dict(r) if r else None
 
 
 def execute(sql: str, params=()):
+    if db_dialect.is_pg():
+        from . import db_pg
+        return None, db_pg.execute(sql, params)
     conn = _get_conn()
     cur = conn.execute(sql, params)
     conn.commit()
@@ -74,6 +98,10 @@ def execute(sql: str, params=()):
 
 
 def executemany(sql: str, seq):
+    if db_dialect.is_pg():
+        from . import db_pg
+        db_pg.executemany(sql, seq)
+        return None
     conn = _get_conn()
     cur = conn.executemany(sql, seq)
     conn.commit()
@@ -82,6 +110,11 @@ def executemany(sql: str, seq):
 
 @contextmanager
 def transaction():
+    if db_dialect.is_pg():
+        from . import db_pg
+        with db_pg.transaction() as conn:
+            yield _PgCompatConn(conn)
+        return
     conn = _get_conn()
     try:
         yield conn
@@ -170,6 +203,10 @@ def _migrate(conn: sqlite3.Connection):
 
 def rebuild_fts(conn=None):
     global _fts_available
+    if db_dialect.is_pg():
+        # PostgreSQL 模式使用内置 tsvector + GIN 索引，无需维护 SQLite FTS5 表
+        _fts_available = True
+        return
     owns = conn is None
     conn = conn or _get_conn()
     try:
@@ -191,6 +228,9 @@ def rebuild_fts(conn=None):
 
 def ensure_fts(conn=None):
     global _fts_available
+    if db_dialect.is_pg():
+        _fts_available = True
+        return
     owns = conn is None
     conn = conn or _get_conn()
     try:
@@ -207,10 +247,44 @@ def ensure_fts(conn=None):
 
 
 def fts_available() -> bool:
+    if db_dialect.is_pg():
+        return True
     return _fts_available
 
 
+def upsert_chunk_fts(conn, chunk_id: str, doc_id: str, kb_id: str, tokens_text: str, replace: bool = True):
+    """跨方言更新全文索引：PG 写 `chunks.tokens_text`（驱动生成列 search_tsv），SQLite 写 `chunks_fts`。"""
+    if db_dialect.is_pg():
+        conn.execute("UPDATE chunks SET tokens_text = ? WHERE id = ?", (tokens_text or "", chunk_id))
+        return
+    if not _fts_available:
+        return
+    if replace:
+        conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (chunk_id,))
+    conn.execute(
+        "INSERT INTO chunks_fts (chunk_id, doc_id, kb_id, tokens_text) VALUES (?,?,?,?)",
+        (chunk_id, doc_id, kb_id or "kb_default", tokens_text or ""),
+    )
+
+
+def delete_chunk_fts(conn, chunk_id: str):
+    """跨方言删除单条 Chunk 全文索引（PG 随 chunks 行自动删除）。"""
+    if db_dialect.is_pg() or not _fts_available:
+        return
+    conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (chunk_id,))
+
+
+def delete_doc_fts(conn, doc_id: str):
+    """跨方言删除文档下全部 Chunk 全文索引（PG 随 chunks 行自动删除）。"""
+    if db_dialect.is_pg() or not _fts_available:
+        return
+    conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
+
+
 def initialize():
+    if db_dialect.is_pg():
+        # PostgreSQL schema 与 RLS 策略由 backend/sql/postgres/001_init_multi_tenant.sql 管理
+        return
     conn = _get_conn()
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(

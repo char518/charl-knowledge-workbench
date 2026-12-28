@@ -606,3 +606,40 @@ def correct_message(message_id: str, body: CorrectionRequest, user: dict = Depen
     )
     return {"ok": True, "correction": {"id": cid, "messageId": message_id, "kbId": kb_id,
                                        "addToKb": bool(body.addToKb), "chunkId": chunk_id}}
+
+
+@router.post("/logs/{log_id}/correction")
+def correct_log(log_id: str, body: CorrectionRequest, user: dict = Depends(auth.require_admin)):
+    """对无 message_id 的问答日志（飞书 / 钉钉 / 开放 API）同样支持纠错与沉淀 QA。"""
+    log = db.query_one("SELECT * FROM query_logs WHERE id = ?", (log_id,))
+    if not log:
+        raise HTTPException(404, "问答日志不存在")
+    if log.get("message_id"):
+        return correct_message(log["message_id"], body, user)
+    answer = (body.correctedAnswer or "").strip()
+    if not (2 <= len(answer) <= 8000):
+        raise HTTPException(400, "纠正回答长度 2~8000 字")
+    question = (log.get("question") or "").strip()
+    kb_id = body.kbId
+    if not kb_id:
+        log_kbs = db.json_load(log.get("kb_ids"), []) or []
+        kb_id = log_kbs[0] if log_kbs else "kb_default"
+    if not db.query_one("SELECT id FROM knowledge_bases WHERE id = ?", (kb_id,)):
+        raise HTTPException(400, "目标知识库不存在")
+    chunk_id = None
+    if body.addToKb:
+        if not question:
+            raise HTTPException(400, "找不到对应问题，无法沉淀为 QA 知识")
+        try:
+            chunk_id = ingest.append_qa_chunk(kb_id, question, answer)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+    synthetic_msg_id = f"log:{log_id}"
+    cid = db.uid("cor")
+    db.execute(
+        """INSERT INTO answer_corrections (id, message_id, session_id, kb_id, question, corrected_answer, add_to_kb, chunk_id, created_by, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (cid, synthetic_msg_id, log.get("session_id"), kb_id, question, answer, 1 if body.addToKb else 0, chunk_id, user["id"], db.now_iso()),
+    )
+    return {"ok": True, "correction": {"id": cid, "messageId": synthetic_msg_id, "kbId": kb_id,
+                                       "addToKb": bool(body.addToKb), "chunkId": chunk_id}}

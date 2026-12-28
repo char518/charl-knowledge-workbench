@@ -207,9 +207,9 @@ function checkLabel(k) { return { doc: '期望文档', chunk: '期望Chunk', ter
 </template>
 
 <style scoped>
-.rt-case { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); }
-.rt-case.ok { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
-.rt-case.bad { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
-.rt-history { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; font-size: 12px; text-align: left; }
-.rt-history:hover { border-color: #c7d2fe; background: #f5f7ff; }
+.rt-case { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); }
+.rt-case.ok { background: var(--green-soft); border-color: var(--green-border); color: var(--green-ink); }
+.rt-case.bad { background: var(--red-soft); border-color: var(--red-border); color: var(--red-ink); }
+.rt-history { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); color: var(--ink-2); cursor: pointer; font-size: 12px; text-align: left; }
+.rt-history:hover { border-color: var(--blue-border); background: var(--surface-2); }
 </style>

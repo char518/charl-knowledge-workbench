@@ -17,7 +17,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import agent, auth, db, llm, ratelimit
+from .. import agent, auth, db, llm, ratelimit, tenant
 from ..connectors import crypto
 from ..im import adapters
 
@@ -207,21 +207,23 @@ def _load_active_bot(bot_id: str, expected_provider: str) -> tuple[dict, dict]:
 
 # ---------- 飞书 Webhook ----------
 
-async def _feishu_process_and_reply(bot: dict, creds: dict, evt: dict):
+async def _feishu_process_and_reply(bot: dict, creds: dict, evt: dict, tenant_id: str | None = None):
+    tid = (tenant_id or bot.get("tenant_id") or tenant.DEFAULT_TENANT_ID).strip() or tenant.DEFAULT_TENANT_ID
     try:
-        text = evt.get("text") or ""
-        if not text or text in ("帮助", "help", "/help"):
-            answer = (bot.get("greeting") or "您好！直接发送问题即可查询企业知识库，回答会附带可核查来源。").strip()
-            card = adapters.feishu_build_card(answer, [], show_sources=False, title=bot["name"])
-        else:
-            res = await _run_rag_answer(bot, text, sender_id=evt.get("sender_id") or "unknown")
-            card = adapters.feishu_build_card(
-                res["answer"], res["sources"],
-                show_sources=bool(bot.get("show_sources")),
-                title=bot["name"],
-                insufficient=res["insufficient"],
-                log_id=res.get("logId") or "",
-            )
+        with tenant.tenant_scope(tid):
+            text = evt.get("text") or ""
+            if not text or text in ("帮助", "help", "/help"):
+                answer = (bot.get("greeting") or "您好！直接发送问题即可查询企业知识库，回答会附带可核查来源。").strip()
+                card = adapters.feishu_build_card(answer, [], show_sources=False, title=bot["name"])
+            else:
+                res = await _run_rag_answer(bot, text, sender_id=evt.get("sender_id") or "unknown")
+                card = adapters.feishu_build_card(
+                    res["answer"], res["sources"],
+                    show_sources=bool(bot.get("show_sources")),
+                    title=bot["name"],
+                    insufficient=res["insufficient"],
+                    log_id=res.get("logId") or "",
+                )
         await adapters.feishu_reply_card(evt["message_id"], card, creds)
     except Exception:
         logger.exception("feishu async reply failed for bot %s", bot.get("id"))
@@ -266,7 +268,8 @@ async def feishu_webhook(bot_id: str, request: Request, background: BackgroundTa
     if not _dedup_claim(evt.get("event_id") or evt.get("message_id"), "feishu"):
         return {"ok": True, "duplicate": True}
 
-    background.add_task(_feishu_process_and_reply, bot, creds, evt)
+    bot_tid = (bot.get("tenant_id") or tenant.current_tenant_id()).strip() or tenant.DEFAULT_TENANT_ID
+    background.add_task(_feishu_process_and_reply, bot, creds, evt, bot_tid)
     return {"ok": True, "accepted": True}
 
 

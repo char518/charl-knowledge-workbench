@@ -3,9 +3,10 @@ import json
 import logging
 import secrets
 
-from .. import config, db
+from .. import config, db, tenant
 
 logger = logging.getLogger(__name__)
+TENANT_PREFIX = "tntv1:"
 
 
 def _fernet():
@@ -25,20 +26,25 @@ def _fernet():
     return Fernet(key)
 
 
-def encrypt_credentials(data: dict) -> str:
+def encrypt_credentials(data: dict, tenant_id: str | None = None) -> str:
+    """默认按当前租户派生 HKDF 子密钥加密（前缀 `tntv1:`），实现租户间密文隔离。"""
     if not data:
         return ""
-    raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    tid = (tenant_id or tenant.current_tenant_id()).strip() or tenant.DEFAULT_TENANT_ID
     try:
-        return _fernet().encrypt(raw).decode("ascii")
+        return TENANT_PREFIX + encrypt_for_tenant(data, tid)
     except Exception as exc:
         logger.error("credential encryption failed: %s", exc)
         raise
 
 
-def decrypt_credentials(token: str) -> dict:
+def decrypt_credentials(token: str, tenant_id: str | None = None) -> dict:
+    """优先识别 `tntv1:` 租户密文并校验租户子密钥；无前缀密文平滑回退存量全局密钥解密。"""
     if not token:
         return {}
+    if token.startswith(TENANT_PREFIX):
+        tid = (tenant_id or tenant.current_tenant_id()).strip() or tenant.DEFAULT_TENANT_ID
+        return decrypt_for_tenant(token[len(TENANT_PREFIX):], tid)
     try:
         raw = _fernet().decrypt(token.encode("ascii"))
         return json.loads(raw.decode("utf-8"))
@@ -91,24 +97,33 @@ def mask_credentials(data: dict) -> str:
 
 
 def rotate_master_key(new_raw: str) -> dict:
-    """用新主密钥重加密存量凭证与模型配置（R-13）。"""
+    """用新主密钥重加密存量凭证与模型配置（R-13，兼容历史全局密文与 `tntv1:` 租户密文）。"""
     if not new_raw:
         raise ValueError("new_raw 不能为空")
-    old = _fernet()
+    old_global = _fernet()
     rows = db.query("SELECT id, credentials_enc FROM data_sources")
+    tid = tenant.current_tenant_id()
+    old_tenant = _fernet_for_tenant(tid)
+
+    def _decrypt_old(tok: str) -> dict:
+        if tok.startswith(TENANT_PREFIX):
+            raw = old_tenant.decrypt(tok[len(TENANT_PREFIX):].encode("ascii"))
+        else:
+            raw = old_global.decrypt(tok.encode("ascii"))
+        return json.loads(raw.decode("utf-8"))
+
     config.APP_SECRET_KEY = new_raw
     db.set_meta("app_secret_key", new_raw)
-    new = _fernet()
     n = 0
     for r in rows:
         if not r["credentials_enc"]:
             continue
-        data = json.loads(old.decrypt(r["credentials_enc"].encode("ascii")).decode("utf-8"))
-        db.execute("UPDATE data_sources SET credentials_enc=? WHERE id=?", (new.encrypt(json.dumps(data, ensure_ascii=False).encode("utf-8")).decode("ascii"), r["id"]))
+        data = _decrypt_old(r["credentials_enc"])
+        db.execute("UPDATE data_sources SET credentials_enc=? WHERE id=?", (encrypt_credentials(data, tid), r["id"]))
         n += 1
     from .. import model_config
     tok = db.get_meta(model_config.META_KEY)
     if tok:
-        data = json.loads(old.decrypt(tok.encode("ascii")).decode("utf-8"))
-        db.set_meta(model_config.META_KEY, new.encrypt(json.dumps(data, ensure_ascii=False).encode("utf-8")).decode("ascii"))
+        data = _decrypt_old(tok)
+        db.set_meta(model_config.META_KEY, encrypt_credentials(data, tid))
     return {"sources": n, "model_config": bool(tok)}

@@ -17,9 +17,12 @@ function authHeaders(extra = {}) {
   return h
 }
 
-async function parseResponse(res) {
+async function parseResponse(res, path = '') {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth/') && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth-expired'))
+    }
     const err = new Error(data.error || data.detail || `请求失败 (${res.status})`)
     err.status = res.status
     throw err
@@ -33,7 +36,7 @@ async function request(path, options = {}) {
     ...options,
     headers: authHeaders({ 'Content-Type': 'application/json', ...(options.headers || {}) })
   })
-  return parseResponse(res)
+  return parseResponse(res, path)
 }
 
 async function requestForm(path, formData) {
@@ -43,7 +46,7 @@ async function requestForm(path, formData) {
     body: formData,
     headers: authHeaders()
   })
-  return parseResponse(res)
+  return parseResponse(res, path)
 }
 
 async function streamSSE(path, options, handlers = {}, signal) {
@@ -91,6 +94,7 @@ export const api = {
   logout: () => request('/api/auth/logout', { method: 'POST', body: '{}' }),
   me: () => request('/api/auth/me'),
   authSession: () => request('/api/auth/session'),
+  changePassword: (old_password, new_password) => request('/api/auth/password', { method: 'POST', body: JSON.stringify({ old_password, new_password }) }),
 
   // health/stats
   health: () => request('/api/health'),
@@ -162,6 +166,7 @@ export const api = {
   renameSession: (id, title) => request('/api/sessions/' + id, { method: 'PATCH', body: JSON.stringify({ title }) }),
   feedback: (messageId, payload) => request(`/api/messages/${messageId}/feedback`, { method: 'POST', body: JSON.stringify(payload) }),
   correctMessage: (messageId, payload) => request(`/api/messages/${messageId}/correction`, { method: 'POST', body: JSON.stringify(payload) }),
+  correctLog: (logId, payload) => request(`/api/logs/${logId}/correction`, { method: 'POST', body: JSON.stringify(payload) }),
 
   // recall tests (G-04)
   recallTests: kbId => request(`/api/kbs/${kbId}/recall-tests`),

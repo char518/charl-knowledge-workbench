@@ -19,10 +19,11 @@ def wipe():
         for table in ("query_logs", "message_feedback", "messages", "sessions", "chunks", "sections",
                       "ingest_events", "ingest_jobs", "documents"):
             conn.execute(f"DELETE FROM {table}")
-        try:
-            conn.execute("DELETE FROM chunks_fts")
-        except Exception:
-            pass
+        if not db.db_dialect.is_pg():
+            try:
+                conn.execute("DELETE FROM chunks_fts")
+            except Exception:
+                pass
 
 
 def seed_database(force: bool = False, quiet: bool = False):

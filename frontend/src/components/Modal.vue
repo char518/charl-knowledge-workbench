@@ -29,7 +29,7 @@ onBeforeUnmount(() => {
           <button class="icon-btn" aria-label="关闭" @click="emit('close')"><Icon name="x" :size="17" /></button>
         </div>
         <div class="modal-body"><slot /></div>
-        <div class="modal-foot"><slot name="footer" /></div>
+        <div v-if="$slots.footer" class="modal-foot"><slot name="footer" /></div>
       </div>
     </div>
   </Teleport>

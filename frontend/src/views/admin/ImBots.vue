@@ -281,5 +281,5 @@ async function runTest() {
 </template>
 
 <style scoped>
-.code-block { background: #101828; color: #e4e7ec; font-family: var(--mono); font-size: 11px; padding: 12px 14px; border-radius: 10px; overflow: auto; max-height: 260px; line-height: 1.6; margin: 0; }
+.code-block { background: var(--code-bg); color: #e4e7ec; border: 1px solid var(--line); font-family: var(--mono); font-size: 11px; padding: 12px 14px; border-radius: 10px; overflow: auto; max-height: 260px; line-height: 1.6; margin: 0; }
 </style>

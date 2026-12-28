@@ -2,7 +2,7 @@ import logging
 import math
 import time
 
-from . import db
+from . import db, db_dialect
 from .embeddings import get_embedding_provider
 from .text import blob_to_vector, cosine, query_fts_terms, tokenize
 
@@ -88,10 +88,19 @@ def bm25_scores_python(chunks, query_tokens):
 
 
 def bm25_scores_fts(query: str, limit=500, doc_ids=None, kb_ids=None, tags=None):
-    """Return ordered [(chunk_id, score)] using SQLite FTS5; None on failure/unavailable."""
+    """Return ordered [(chunk_id, score)] using PG tsvector or SQLite FTS5; None on failure/unavailable."""
+    terms = [t for t in query_fts_terms(query) if t]
+    if db_dialect.is_pg():
+        if not terms:
+            return []
+        try:
+            from . import db_pg
+            return db_pg.search_tsv(terms, limit=limit, kb_ids=kb_ids, doc_ids=doc_ids, tags=tags)
+        except Exception as exc:
+            logger.warning("PG tsvector BM25 query failed, falling back to Python BM25: %s", exc)
+            return None
     if not db.fts_available():
         return None
-    terms = [t for t in query_fts_terms(query) if t]
     if not terms:
         return []
     match = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms[:24])
@@ -426,7 +435,7 @@ def search(query: str, top_k=None, mode=None, doc_ids=None, kb_ids=None, vector_
             "bm25": len(bm_scores),
         },
         "vectorDegraded": vector_degraded,
-        "bm25Engine": "fts5" if db.fts_available() else "python",
+        "bm25Engine": "pg_tsvector" if db_dialect.is_pg() else ("fts5" if db.fts_available() else "python"),
     }
 
 
